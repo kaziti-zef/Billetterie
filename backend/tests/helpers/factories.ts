@@ -46,8 +46,19 @@ export async function createEvent(
       startsAt: new Date("2026-12-20T20:00:00.000Z"),
       status,
       createdById: creatorId,
+      // Comme createEvent côté API : une classe « Standard » par défaut.
+      categories: { create: { name: "Standard", price: 0, seats: 1, position: 0 } },
     },
   });
+}
+
+/** Première classe (Standard) d'un événement créé par createEvent. */
+export async function firstCategoryId(eventId: string): Promise<string> {
+  const category = await prisma.ticketCategory.findFirstOrThrow({
+    where: { eventId },
+    orderBy: { position: "asc" },
+  });
+  return category.id;
 }
 
 export async function assign(

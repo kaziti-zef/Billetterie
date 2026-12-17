@@ -3,6 +3,7 @@ import type { AuthenticatedUser } from "../../types/express";
 import { assertEventAccess } from "../../lib/access";
 import { AppError } from "../../lib/errors";
 import { prisma } from "../../lib/prisma";
+import { findEventCategory } from "../categories/categories.service";
 import {
   parseLayout,
   validateBackground,
@@ -20,10 +21,12 @@ function isPrismaErrorCode(error: unknown, code: string): boolean {
 export async function getTemplate(
   user: Pick<AuthenticatedUser, "id" | "role">,
   eventId: string,
+  categoryId: string,
 ) {
   await assertEventAccess(user, eventId);
+  await findEventCategory(eventId, categoryId);
   const template = await prisma.ticketTemplate.findUnique({
-    where: { eventId },
+    where: { categoryId },
     select: {
       width: true,
       height: true,
@@ -36,23 +39,25 @@ export async function getTemplate(
     throw new AppError(
       404,
       "NOT_FOUND",
-      "Aucun template n'est défini pour cet événement.",
+      "Aucun template n'est défini pour cette classe de billet.",
     );
   }
 
   return {
     ...template,
-    backgroundUrl: `/api/events/${eventId}/template/background`,
+    backgroundUrl: `/api/events/${eventId}/categories/${categoryId}/template/background`,
   };
 }
 
 export async function getTemplateBackground(
   user: Pick<AuthenticatedUser, "id" | "role">,
   eventId: string,
+  categoryId: string,
 ) {
   await assertEventAccess(user, eventId);
+  await findEventCategory(eventId, categoryId);
   const template = await prisma.ticketTemplate.findUnique({
-    where: { eventId },
+    where: { categoryId },
     select: {
       backgroundData: true,
       backgroundMime: true,
@@ -64,33 +69,28 @@ export async function getTemplateBackground(
     throw new AppError(
       404,
       "NOT_FOUND",
-      "Aucun template n'est défini pour cet événement.",
+      "Aucun template n'est défini pour cette classe de billet.",
     );
   }
   // La date de mise à jour distingue deux templates « v1 » successifs (suppression puis recréation).
   return {
     ...template,
-    etag: `"${eventId}-v${template.version}-${template.updatedAt.getTime()}"`,
+    etag: `"${categoryId}-v${template.version}-${template.updatedAt.getTime()}"`,
   };
 }
 
 export async function saveTemplate(
   eventId: string,
+  categoryId: string,
   updatedById: string,
   layoutText: string,
   uploadedFile?: BackgroundUpload,
 ) {
   const layout = parseLayout(layoutText);
-  const event = await prisma.event.findUnique({
-    where: { id: eventId },
-    select: { id: true },
-  });
-  if (!event) {
-    throw new AppError(404, "NOT_FOUND", "Événement introuvable.");
-  }
+  await findEventCategory(eventId, categoryId);
 
   const current = await prisma.ticketTemplate.findUnique({
-    where: { eventId },
+    where: { categoryId },
   });
 
   if (!uploadedFile && !current) {
@@ -133,9 +133,10 @@ export async function saveTemplate(
 
   try {
     return await prisma.ticketTemplate.upsert({
-      where: { eventId },
+      where: { categoryId },
       create: {
         eventId,
+        categoryId,
         backgroundData: Uint8Array.from(background.data),
         backgroundMime: background.mime,
         width: background.width,
@@ -169,15 +170,16 @@ export async function saveTemplate(
   }
 }
 
-export async function deleteTemplate(eventId: string): Promise<void> {
+export async function deleteTemplate(eventId: string, categoryId: string): Promise<void> {
+  await findEventCategory(eventId, categoryId);
   try {
-    await prisma.ticketTemplate.delete({ where: { eventId } });
+    await prisma.ticketTemplate.delete({ where: { categoryId } });
   } catch (error) {
     if (isPrismaErrorCode(error, "P2025")) {
       throw new AppError(
         404,
         "NOT_FOUND",
-        "Aucun template n'est défini pour cet événement.",
+        "Aucun template n'est défini pour cette classe de billet.",
       );
     }
     throw error;

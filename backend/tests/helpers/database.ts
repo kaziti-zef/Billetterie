@@ -36,6 +36,7 @@ export async function resetDatabase(): Promise<void> {
   await prisma.ticketTemplate.deleteMany();
   await prisma.eventAssignment.deleteMany();
   await prisma.ticket.deleteMany();
+  await prisma.ticketCategory.deleteMany();
   await prisma.event.deleteMany();
   await prisma.user.deleteMany();
 }

@@ -17,6 +17,7 @@ integrationSuite("backend integration", () => {
   let createEvent: typeof Factories.createEvent;
   let assign: typeof Factories.assign;
   let login: typeof Factories.login;
+  let firstCategoryId: typeof Factories.firstCategoryId;
 
   beforeAll(async () => {
     const [server, database, factories, prismaModule] = await Promise.all([
@@ -33,6 +34,7 @@ integrationSuite("backend integration", () => {
     createEvent = factories.createEvent;
     assign = factories.assign;
     login = factories.login;
+    firstCategoryId = factories.firstCategoryId;
     await prisma.$connect();
     // Imports dynamiques + connexion : plus long que le délai par défaut quand toute la suite tourne.
   }, 30_000);
@@ -65,6 +67,69 @@ integrationSuite("backend integration", () => {
     expect(me.status).toBe(200);
     expect(changed.status).toBe(200);
     expect(changed.body.data.token).toEqual(expect.any(String));
+  });
+
+  it("manages ticket classes: price snapshot, couple tickets, stats and deletion rules", async () => {
+    const admin = await createUser("SUPER_ADMIN");
+    const manager = await createUser("GESTIONNAIRE");
+    const agent = await createUser("AGENT");
+    const event = await createEvent("OUVERT", admin.id);
+    await assign(manager, event);
+    await assign(agent, event);
+    const adminToken = await login(admin);
+    const managerToken = await login(manager);
+    const agentToken = await login(agent);
+    const base = `/api/events/${event.id}/categories`;
+
+    const vip = await request(app).post(base).set("Authorization", `Bearer ${adminToken}`).send({ name: "VIP", price: 15000 });
+    expect(vip.status).toBe(201);
+    const couple = await request(app).post(base).set("Authorization", `Bearer ${adminToken}`).send({ name: "Couple", price: 20000, seats: 2 });
+    expect(couple.status).toBe(201);
+    const taken = await request(app).post(base).set("Authorization", `Bearer ${adminToken}`).send({ name: "VIP", price: 1 });
+    expect(taken.status).toBe(409);
+    const forbidden = await request(app).post(base).set("Authorization", `Bearer ${managerToken}`).send({ name: "X", price: 1 });
+    expect(forbidden.status).toBe(403);
+
+    const list = await request(app).get(base).set("Authorization", `Bearer ${managerToken}`);
+    expect(list.status).toBe(200);
+    expect(list.body.data.map((category: { name: string }) => category.name)).toEqual(["Standard", "VIP", "Couple"]);
+
+    const tickets = `/api/events/${event.id}/tickets`;
+    const withoutPartner = await request(app).post(tickets).set("Authorization", `Bearer ${managerToken}`)
+      .send({ firstName: "Jean", lastName: "Mbarga", phone: "690000001", categoryId: couple.body.data.id });
+    expect(withoutPartner.status).toBe(400);
+    const coupleTicket = await request(app).post(tickets).set("Authorization", `Bearer ${managerToken}`)
+      .send({ firstName: "Jean", lastName: "Mbarga", phone: "690000001", categoryId: couple.body.data.id, secondFirstName: "Brenda", secondLastName: "Fotso" });
+    expect(coupleTicket.status).toBe(201);
+    expect(coupleTicket.body.data).toMatchObject({ price: 20000, secondLastName: "Fotso", category: { name: "Couple", seats: 2 } });
+    const vipWithPartner = await request(app).post(tickets).set("Authorization", `Bearer ${managerToken}`)
+      .send({ firstName: "Awa", lastName: "Ngono", phone: "690000002", categoryId: vip.body.data.id, secondFirstName: "X", secondLastName: "Y" });
+    expect(vipWithPartner.status).toBe(400);
+    const defaultTicket = await request(app).post(tickets).set("Authorization", `Bearer ${managerToken}`)
+      .send({ firstName: "Paul", lastName: "Eto", phone: "690000003" });
+    expect(defaultTicket.status).toBe(201);
+    expect(defaultTicket.body.data.category.name).toBe("Standard");
+
+    // Le prix modifié ne s'applique qu'aux nouveaux billets.
+    const repriced = await request(app).patch(`${base}/${couple.body.data.id}`).set("Authorization", `Bearer ${adminToken}`).send({ price: 25000 });
+    expect(repriced.status).toBe(200);
+    const detail = await request(app).get(`/api/tickets/${coupleTicket.body.data.id}`).set("Authorization", `Bearer ${managerToken}`);
+    expect(detail.body.data.price).toBe(20000);
+    const seatsChange = await request(app).patch(`${base}/${couple.body.data.id}`).set("Authorization", `Bearer ${adminToken}`).send({ seats: 1 });
+    expect(seatsChange.status).toBe(422);
+
+    // Scan d'un billet couple : les deux noms, et une entrée compte pour deux personnes.
+    const scan = await request(app).post("/api/scans").set("Authorization", `Bearer ${agentToken}`)
+      .send({ eventId: event.id, rawToken: coupleTicket.body.data.qrPayload });
+    expect(scan.body.data.ticket).toMatchObject({ secondFirstName: "Brenda", category: { name: "Couple", seats: 2 } });
+    await request(app).post(`/api/scans/${scan.body.data.scanId}/decision`).set("Authorization", `Bearer ${agentToken}`).send({ decision: "ACCEPTE" });
+    const stats = await request(app).get(`/api/events/${event.id}/stats`).set("Authorization", `Bearer ${adminToken}`);
+    expect(stats.body.data).toMatchObject({ attendees: 2, ticketsEntered: 1, revenue: 20000 });
+
+    const deleteUsed = await request(app).delete(`${base}/${couple.body.data.id}`).set("Authorization", `Bearer ${adminToken}`);
+    expect(deleteUsed.status).toBe(422);
+    const deleteVip = await request(app).delete(`${base}/${vip.body.data.id}`).set("Authorization", `Bearer ${adminToken}`);
+    expect(deleteVip.status).toBe(204);
   });
 
   it("revokes previous sessions after a password change or reset", async () => {
@@ -239,7 +304,7 @@ integrationSuite("backend integration", () => {
     };
 
     const saved = await request(app)
-      .put(`/api/events/${event.id}/template`)
+      .put(`/api/events/${event.id}/categories/${await firstCategoryId(event.id)}/template`)
       .set("Authorization", `Bearer ${token}`)
       .field("layout", JSON.stringify(layout))
       .attach("background", png, {
@@ -250,7 +315,7 @@ integrationSuite("backend integration", () => {
     expect(saved.body.data.version).toBe(1);
 
     const background = await request(app)
-      .get(`/api/events/${event.id}/template/background`)
+      .get(`/api/events/${event.id}/categories/${await firstCategoryId(event.id)}/template/background`)
       .set("Authorization", `Bearer ${token}`)
       .buffer(true)
       .parse((response, callback) => {
@@ -259,7 +324,7 @@ integrationSuite("backend integration", () => {
         response.on("end", () => callback(null, Buffer.concat(chunks)));
       });
     const cached = await request(app)
-      .get(`/api/events/${event.id}/template/background`)
+      .get(`/api/events/${event.id}/categories/${await firstCategoryId(event.id)}/template/background`)
       .set("Authorization", `Bearer ${token}`)
       .set("If-None-Match", background.headers.etag);
     expect(background.status).toBe(200);
@@ -288,7 +353,7 @@ integrationSuite("backend integration", () => {
     };
 
     const saved = await request(app)
-      .put(`/api/events/${event.id}/template`)
+      .put(`/api/events/${event.id}/categories/${await firstCategoryId(event.id)}/template`)
       .set("Authorization", `Bearer ${token}`)
       .field("layout", JSON.stringify(layout))
       .attach("background", png, { filename: "ticket.png", contentType: "image/png" });
@@ -296,7 +361,7 @@ integrationSuite("backend integration", () => {
     expect(saved.body.data.layout.theme).toEqual({ primary: "#0B6E4F" });
 
     const invalid = await request(app)
-      .put(`/api/events/${event.id}/template`)
+      .put(`/api/events/${event.id}/categories/${await firstCategoryId(event.id)}/template`)
       .set("Authorization", `Bearer ${token}`)
       .field("layout", JSON.stringify({ ...layout, theme: { primary: "vert" } }));
     expect(invalid.status).toBe(400);

@@ -63,9 +63,20 @@ async function main(): Promise<void> {
         startsAt,
         status: "OUVERT",
         createdById: admin.id,
+        categories: {
+          create: [
+            { name: "Standard", price: 5000, seats: 1, position: 0 },
+            { name: "VIP", price: 15000, seats: 1, position: 1 },
+            { name: "Couple", price: 8000, seats: 2, position: 2 },
+          ],
+        },
       },
     });
   }
+  const standard = await prisma.ticketCategory.findFirstOrThrow({
+    where: { eventId: event.id },
+    orderBy: { position: "asc" },
+  });
 
   for (const user of [manager, agent]) {
     await prisma.eventAssignment.upsert({
@@ -84,6 +95,8 @@ async function main(): Promise<void> {
           firstName,
           lastName,
           phone,
+          categoryId: standard.id,
+          price: standard.price,
           reference: generateTicketReference(),
           qrToken: generateQrToken(),
           createdById: manager.id,

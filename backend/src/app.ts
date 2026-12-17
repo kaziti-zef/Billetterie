@@ -18,6 +18,7 @@ import {
 } from "./modules/tickets/tickets.routes";
 import { eventScansRouter, scansRouter } from "./modules/scans/scans.routes";
 import { templatesRouter } from "./modules/templates/templates.routes";
+import { categoriesRouter } from "./modules/categories/categories.routes";
 
 export const app = express();
 
@@ -65,7 +66,8 @@ app.use("/api/events/:eventId/tickets", eventTicketsRouter);
 app.use("/api/tickets", ticketsRouter);
 app.use("/api/scans", scansRouter);
 app.use("/api/events/:eventId/scans", eventScansRouter);
-app.use("/api/events/:eventId/template", templatesRouter);
+app.use("/api/events/:eventId/categories/:categoryId/template", templatesRouter);
+app.use("/api/events/:eventId/categories", categoriesRouter);
 
 app.use((_req, _res, next) => {
   next(new AppError(404, "NOT_FOUND", "Ressource introuvable."));

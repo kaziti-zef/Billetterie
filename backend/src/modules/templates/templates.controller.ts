@@ -17,7 +17,7 @@ function requireUser(req: Request) {
 
 export const getTemplateController: RequestHandler = asyncHandler(
   async (req, res) => {
-    const data = await getTemplate(requireUser(req), req.params.eventId);
+    const data = await getTemplate(requireUser(req), req.params.eventId, req.params.categoryId);
     res.status(200).json({ data });
   },
 );
@@ -27,6 +27,7 @@ export const getTemplateBackgroundController: RequestHandler = asyncHandler(
     const template = await getTemplateBackground(
       requireUser(req),
       req.params.eventId,
+      req.params.categoryId,
     );
     res.setHeader("ETag", template.etag);
     res.setHeader("Cache-Control", "private, max-age=3600");
@@ -55,6 +56,7 @@ export const saveTemplateController: RequestHandler = asyncHandler(
     const file = req.file ? { buffer: req.file.buffer } : undefined;
     const data = await saveTemplate(
       req.params.eventId,
+      req.params.categoryId,
       user.id,
       req.body.layout,
       file,
@@ -65,7 +67,7 @@ export const saveTemplateController: RequestHandler = asyncHandler(
 
 export const deleteTemplateController: RequestHandler = asyncHandler(
   async (req, res) => {
-    await deleteTemplate(req.params.eventId);
+    await deleteTemplate(req.params.eventId, req.params.categoryId);
     res.status(204).end();
   },
 );

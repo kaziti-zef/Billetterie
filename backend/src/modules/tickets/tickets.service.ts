@@ -17,6 +17,7 @@ import type {
 
 const ticketInclude = {
   event: { select: { id: true, name: true, startsAt: true, location: true } },
+  category: { select: { id: true, name: true, seats: true } },
   createdBy: { select: { id: true, firstName: true, lastName: true } },
   scans: {
     orderBy: { scannedAt: "desc" },
@@ -67,7 +68,11 @@ async function addTicketStats(
       reference: ticket.reference,
       firstName: ticket.firstName,
       lastName: ticket.lastName,
+      secondFirstName: ticket.secondFirstName,
+      secondLastName: ticket.secondLastName,
       phone: ticket.phone,
+      category: ticket.category,
+      price: ticket.price,
       status: ticket.status,
       createdAt: ticket.createdAt,
       createdBy: {
@@ -92,6 +97,39 @@ async function addTicketStats(
   });
 }
 
+/** Classe demandée (ou la première de l'événement) et contrôle des personnes du billet. */
+async function resolveCategory(
+  eventId: string,
+  input: Pick<CreateTicketInput, "categoryId" | "secondFirstName" | "secondLastName">,
+) {
+  const category = input.categoryId
+    ? await prisma.ticketCategory.findFirst({ where: { id: input.categoryId, eventId } })
+    : await prisma.ticketCategory.findFirst({ where: { eventId }, orderBy: [{ position: "asc" }, { createdAt: "asc" }] });
+  if (!category) {
+    throw new AppError(400, "VALIDATION_ERROR", "Classe de billet invalide.", [
+      { field: "categoryId", message: "Choisissez une classe de cet événement." },
+    ]);
+  }
+  assertSecondPerson(category.seats, input.secondFirstName, input.secondLastName);
+  return category;
+}
+
+/** Billet couple (2 places) : deuxième personne obligatoire ; billet à 1 place : interdite. */
+function assertSecondPerson(seats: number, firstName?: string | null, lastName?: string | null) {
+  const given = Boolean(firstName) || Boolean(lastName);
+  if (seats === 2 && (!firstName || !lastName)) {
+    throw new AppError(400, "VALIDATION_ERROR", "Un billet couple porte le nom et le prénom des deux personnes.", [
+      ...(firstName ? [] : [{ field: "secondFirstName", message: "Prénom de la deuxième personne obligatoire." }]),
+      ...(lastName ? [] : [{ field: "secondLastName", message: "Nom de la deuxième personne obligatoire." }]),
+    ]);
+  }
+  if (seats === 1 && given) {
+    throw new AppError(400, "VALIDATION_ERROR", "Cette classe de billet est pour une seule personne.", [
+      { field: "secondLastName", message: "Pas de deuxième personne pour cette classe." },
+    ]);
+  }
+}
+
 export async function createTicket(
   user: Pick<AuthenticatedUser, "id" | "role">,
   eventId: string,
@@ -110,6 +148,7 @@ export async function createTicket(
   }
 
   const normalizedPhone = normalizePhone(input.phone);
+  const category = await resolveCategory(eventId, input);
 
   for (let attempt = 0; attempt < 5; attempt += 1) {
     try {
@@ -156,7 +195,12 @@ export async function createTicket(
               qrToken: generateQrToken(),
               firstName: input.firstName,
               lastName: input.lastName,
+              secondFirstName: category.seats === 2 ? input.secondFirstName : null,
+              secondLastName: category.seats === 2 ? input.secondLastName : null,
               phone: normalizedPhone,
+              categoryId: category.id,
+              // Prix figé au moment de la création.
+              price: category.price,
               createdById: user.id,
             },
             include: ticketInclude,
@@ -195,6 +239,7 @@ export async function listTickets(
     eventId,
     ...(user.role === "GESTIONNAIRE" ? { createdById: user.id } : {}),
     ...(query.status ? { status: query.status } : {}),
+    ...(query.categoryId ? { categoryId: query.categoryId } : {}),
     ...(query.entered === true
       ? { scans: { some: { decision: "ACCEPTE" } } }
       : query.entered === false
@@ -205,6 +250,8 @@ export async function listTickets(
           OR: [
             { firstName: { contains: query.search, mode: "insensitive" } },
             { lastName: { contains: query.search, mode: "insensitive" } },
+            { secondFirstName: { contains: query.search, mode: "insensitive" } },
+            { secondLastName: { contains: query.search, mode: "insensitive" } },
             { phone: { contains: query.search } },
             { reference: { contains: query.search, mode: "insensitive" } },
           ],
@@ -282,7 +329,14 @@ async function getVisibleTicket(
   await assertTicketAccess(user, ticketId);
   const ticket = await prisma.ticket.findUnique({
     where: { id: ticketId },
-    select: { id: true, eventId: true, status: true },
+    select: {
+      id: true,
+      eventId: true,
+      status: true,
+      secondFirstName: true,
+      secondLastName: true,
+      category: { select: { seats: true } },
+    },
   });
   if (!ticket) {
     throw new AppError(404, "NOT_FOUND", "Billet introuvable.");
@@ -338,6 +392,14 @@ export async function updateTicket(
 ) {
   const ticket = await getVisibleTicket(user, ticketId);
   await assertTicketCanChange(ticketId, ticket.eventId, ticket.status);
+  // La classe (et donc le prix) ne change pas ; seuls les noms et le téléphone se corrigent.
+  if (input.secondFirstName !== undefined || input.secondLastName !== undefined) {
+    assertSecondPerson(
+      ticket.category.seats,
+      input.secondFirstName ?? ticket.secondFirstName,
+      input.secondLastName ?? ticket.secondLastName,
+    );
+  }
   const data = {
     ...input,
     ...(input.phone === undefined

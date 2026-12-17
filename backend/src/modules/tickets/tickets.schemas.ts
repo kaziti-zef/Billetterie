@@ -16,6 +16,11 @@ export const createTicketSchema = z
     firstName: personName,
     lastName: personName,
     phone: z.string().trim().min(1),
+    /** Classe du billet ; par défaut, la première classe de l'événement. */
+    categoryId: z.string().uuid().optional(),
+    /** Deuxième personne, obligatoire pour une classe à 2 places (billet couple). */
+    secondFirstName: personName.optional(),
+    secondLastName: personName.optional(),
     force: z.boolean().default(false),
   })
   .strict();
@@ -25,6 +30,8 @@ export const updateTicketSchema = z
     firstName: personName.optional(),
     lastName: personName.optional(),
     phone: z.string().trim().min(1).optional(),
+    secondFirstName: personName.optional(),
+    secondLastName: personName.optional(),
   })
   .strict()
   .refine(
@@ -41,6 +48,7 @@ export const listTicketsQuerySchema = z.object({
   pageSize: z.coerce.number().int().min(1).max(100).default(20),
   search: z.string().trim().max(100).optional(),
   status: z.enum(["VALIDE", "ANNULE"]).optional(),
+  categoryId: z.string().uuid().optional(),
   entered: z
     .enum(["true", "false"])
     .transform((value) => value === "true")

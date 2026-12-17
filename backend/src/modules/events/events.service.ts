@@ -20,7 +20,8 @@ const eventSelection = {
   maxEntriesPerTicket: true,
   createdAt: true,
   updatedAt: true,
-  template: { select: { id: true } },
+  // Un événement « a un template » dès qu'une de ses classes en a un.
+  templates: { select: { id: true }, take: 1 },
 } satisfies Prisma.EventSelect;
 
 export async function listEvents(
@@ -56,10 +57,10 @@ export async function listEvents(
   );
 
   return events.map((event) => {
-    const { template, ...eventData } = event;
+    const { templates, ...eventData } = event;
     return {
       ...eventData,
-      hasTemplate: template !== null,
+      hasTemplate: templates.length > 0,
       ...(user.role === "GESTIONNAIRE"
         ? { myTicketCount: ticketCountByEvent.get(event.id) ?? 0 }
         : {}),
@@ -76,12 +77,14 @@ export async function createEvent(
       ...input,
       status: "BROUILLON",
       createdById,
+      // Chaque événement démarre avec une classe « Standard » ; l'admin la renomme ou en ajoute d'autres.
+      categories: { create: { name: "Standard", price: 0, seats: 1, position: 0 } },
     },
     select: eventSelection,
   });
 
-  const { template, ...data } = event;
-  return { ...data, hasTemplate: template !== null };
+  const { templates, ...data } = event;
+  return { ...data, hasTemplate: templates.length > 0 };
 }
 
 export async function getEvent(
@@ -93,8 +96,8 @@ export async function getEvent(
     where: { id: eventId },
     select: eventSelection,
   });
-  const { template, ...data } = event;
-  return { ...data, hasTemplate: template !== null };
+  const { templates, ...data } = event;
+  return { ...data, hasTemplate: templates.length > 0 };
 }
 
 export async function updateEvent(eventId: string, input: UpdateEventInput) {
@@ -122,8 +125,8 @@ export async function updateEvent(eventId: string, input: UpdateEventInput) {
     data: input,
     select: eventSelection,
   });
-  const { template, ...data } = event;
-  return { ...data, hasTemplate: template !== null };
+  const { templates, ...data } = event;
+  return { ...data, hasTemplate: templates.length > 0 };
 }
 
 const allowedTransitions: Record<EventStatus, EventStatus[]> = {
@@ -155,8 +158,8 @@ export async function changeEventStatus(eventId: string, status: EventStatus) {
     data: { status },
     select: eventSelection,
   });
-  const { template, ...data } = updated;
-  return { ...data, hasTemplate: template !== null };
+  const { templates, ...data } = updated;
+  return { ...data, hasTemplate: templates.length > 0 };
 }
 
 export async function listAssignments(eventId: string) {
@@ -263,6 +266,7 @@ export async function getEventStats(eventId: string) {
     attendees,
     ticketsByCreatorGroups,
     scansByAgentGroups,
+    categories,
   ] = await Promise.all([
     prisma.ticket.count({ where: { eventId, status: "VALIDE" } }),
     prisma.ticket.count({ where: { eventId, status: "ANNULE" } }),
@@ -285,7 +289,40 @@ export async function getEventStats(eventId: string) {
       where: { eventId },
       _count: { id: true },
     }),
+    prisma.ticketCategory.findMany({
+      where: { eventId },
+      select: { id: true, name: true, price: true, seats: true },
+      orderBy: [{ position: "asc" }, { createdAt: "asc" }],
+    }),
   ]);
+
+  // Par classe : billets valides, recette (prix figé de chaque billet valide), personnes venues.
+  const enteredTicketIds = attendees.map((group) => group.ticketId).filter((id): id is string => id !== null);
+  const [validByCategory, enteredByCategory] = await Promise.all([
+    prisma.ticket.groupBy({
+      by: ["categoryId"],
+      where: { eventId, status: "VALIDE" },
+      _count: { id: true },
+      _sum: { price: true },
+    }),
+    enteredTicketIds.length
+      ? prisma.ticket.groupBy({ by: ["categoryId"], where: { id: { in: enteredTicketIds } }, _count: { id: true } })
+      : Promise.resolve([]),
+  ]);
+  const byCategory = categories.map((category) => {
+    const valid = validByCategory.find((group) => group.categoryId === category.id);
+    const entered = enteredByCategory.find((group) => group.categoryId === category.id);
+    return {
+      categoryId: category.id,
+      name: category.name,
+      price: category.price,
+      seats: category.seats,
+      ticketsValid: valid?._count.id ?? 0,
+      revenue: valid?._sum.price ?? 0,
+      // Un billet couple entré compte pour deux personnes.
+      attendees: (entered?._count.id ?? 0) * category.seats,
+    };
+  });
 
   const userIds = [
     ...new Set([
@@ -304,7 +341,11 @@ export async function getEventStats(eventId: string) {
   return {
     ticketsValid,
     ticketsCancelled,
-    attendees: attendees.length,
+    // Personnes venues (un billet couple entré = 2 personnes) ; ticketsEntered = billets distincts entrés.
+    attendees: byCategory.reduce((total, category) => total + category.attendees, 0),
+    ticketsEntered: attendees.length,
+    revenue: byCategory.reduce((total, category) => total + category.revenue, 0),
+    byCategory,
     acceptedEntries,
     totalScans,
     refusedScans,

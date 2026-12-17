@@ -85,7 +85,8 @@ model Event {
   updatedAt              DateTime    @updatedAt
 
   assignments EventAssignment[]
-  template    TicketTemplate?
+  categories  TicketCategory[]
+  templates   TicketTemplate[]
   tickets     Ticket[]
   scans       Scan[]
 
@@ -107,48 +108,81 @@ model EventAssignment {
   @@map("event_assignments")
 }
 
+/// Classe de billet d'un événement (Standard, VIP, Couple…) : un prix, un nombre de personnes, un template.
+model TicketCategory {
+  id        String   @id @default(uuid()) @db.Uuid
+  eventId   String   @db.Uuid
+  event     Event    @relation(fields: [eventId], references: [id])
+  name      String
+  /// Prix en francs CFA (entier, sans centimes).
+  price     Int
+  /// Personnes par billet : 1, ou 2 pour un billet couple (un seul QR, deux noms).
+  seats     Int      @default(1)
+  position  Int      @default(0)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  template TicketTemplate?
+  tickets  Ticket[]
+
+  @@unique([eventId, name])
+  @@index([eventId, position])
+  @@map("ticket_categories")
+}
+
 model TicketTemplate {
-  id             String   @id @default(uuid()) @db.Uuid
-  eventId        String   @unique @db.Uuid
-  event          Event    @relation(fields: [eventId], references: [id])
+  id             String         @id @default(uuid()) @db.Uuid
+  eventId        String         @db.Uuid
+  event          Event          @relation(fields: [eventId], references: [id])
+  categoryId     String         @unique @db.Uuid
+  category       TicketCategory @relation(fields: [categoryId], references: [id], onDelete: Cascade)
   backgroundData Bytes
   backgroundMime String
   width          Int
   height         Int
   layout         Json
-  version        Int      @default(1)
-  updatedById    String   @db.Uuid
-  updatedBy      User     @relation(fields: [updatedById], references: [id])
-  createdAt      DateTime @default(now())
-  updatedAt      DateTime @updatedAt
+  version        Int            @default(1)
+  updatedById    String         @db.Uuid
+  updatedBy      User           @relation(fields: [updatedById], references: [id])
+  createdAt      DateTime       @default(now())
+  updatedAt      DateTime       @updatedAt
 
+  @@index([eventId])
   @@map("ticket_templates")
 }
 
 model Ticket {
-  id            String       @id @default(uuid()) @db.Uuid
-  eventId       String       @db.Uuid
-  event         Event        @relation(fields: [eventId], references: [id])
-  reference     String       @unique
-  qrToken       String       @unique
-  firstName     String
-  lastName      String
-  phone         String
-  status        TicketStatus @default(VALIDE)
-  createdById   String       @db.Uuid
-  createdBy     User         @relation("TicketCreatedBy", fields: [createdById], references: [id])
-  createdAt     DateTime     @default(now())
-  updatedAt     DateTime     @updatedAt
-  cancelledAt   DateTime?
-  cancelledById String?      @db.Uuid
-  cancelledBy   User?        @relation("TicketCancelledBy", fields: [cancelledById], references: [id])
-  cancelReason  String?
+  id              String         @id @default(uuid()) @db.Uuid
+  eventId         String         @db.Uuid
+  event           Event          @relation(fields: [eventId], references: [id])
+  categoryId      String         @db.Uuid
+  category        TicketCategory @relation(fields: [categoryId], references: [id])
+  /// Prix de la classe au moment de la création (un changement de prix ne touche pas les billets vendus).
+  price           Int
+  reference       String         @unique
+  qrToken         String         @unique
+  firstName       String
+  lastName        String
+  /// Deuxième personne d'un billet couple (classe à 2 places), sinon null.
+  secondFirstName String?
+  secondLastName  String?
+  phone           String
+  status          TicketStatus   @default(VALIDE)
+  createdById     String         @db.Uuid
+  createdBy       User           @relation("TicketCreatedBy", fields: [createdById], references: [id])
+  createdAt       DateTime       @default(now())
+  updatedAt       DateTime       @updatedAt
+  cancelledAt     DateTime?
+  cancelledById   String?        @db.Uuid
+  cancelledBy     User?          @relation("TicketCancelledBy", fields: [cancelledById], references: [id])
+  cancelReason    String?
 
   scans Scan[]
 
   @@index([eventId, lastName, firstName])
   @@index([eventId, phone])
   @@index([eventId, createdById])
+  @@index([categoryId])
   @@map("tickets")
 }
 

@@ -121,7 +121,11 @@ interface ScanPayload {
     reference: string;
     firstName: string;
     lastName: string;
+    /** Deuxième personne d'un billet couple, sinon null. */
+    secondFirstName: string | null;
+    secondLastName: string | null;
     status: string;
+    category: { id: string; name: string; seats: number };
   } | null;
   history: {
     scanCount: number;
@@ -175,6 +179,9 @@ async function createScan(
           qrToken: true,
           firstName: true,
           lastName: true,
+          secondFirstName: true,
+          secondLastName: true,
+          category: { select: { id: true, name: true, seats: true } },
         },
       });
 
@@ -255,7 +262,7 @@ async function createScan(
     result = policy.result;
     reason = policy.reason;
 
-    const verdict = buildVerdict(result, reason, {
+    const baseVerdict = buildVerdict(result, reason, {
       scanCount,
       entryCount,
       lastScan,
@@ -263,6 +270,12 @@ async function createScan(
       maxEntriesPerTicket:
         currentEvent?.maxEntriesPerTicket ?? event.maxEntriesPerTicket,
     });
+    // Billet couple : un seul QR pour deux personnes, l'agent contrôle les deux pièces d'identité.
+    const couple = ticket !== null && ticket.eventId === eventId && ticket.category.seats === 2;
+    const verdict =
+      couple && baseVerdict.allowedDecisions.includes("ACCEPTE")
+        ? { ...baseVerdict, message: `${baseVerdict.message} Billet couple : vérifiez les deux pièces d'identité.` }
+        : baseVerdict;
     const automaticallyRefused = FORBIDDEN_ACCEPT_RESULTS.includes(result);
     const scan = await transaction.scan.create({
       data: {
@@ -290,7 +303,10 @@ async function createScan(
               reference: ticket.reference,
               firstName: ticket.firstName,
               lastName: ticket.lastName,
+              secondFirstName: ticket.secondFirstName,
+              secondLastName: ticket.secondLastName,
               status: ticket.status,
+              category: ticket.category,
             }
           : null,
       history:
@@ -499,6 +515,8 @@ export async function listEventScans(eventId: string, query: ListScansQuery) {
             reference: true,
             firstName: true,
             lastName: true,
+            secondFirstName: true,
+            secondLastName: true,
           },
         },
       },
@@ -568,7 +586,7 @@ export async function listMyEventScans(userId: string, eventId: string) {
         gate: true,
         scannedAt: true,
         ticket: {
-          select: { reference: true, firstName: true, lastName: true },
+          select: { reference: true, firstName: true, lastName: true, secondFirstName: true, secondLastName: true },
         },
       },
       orderBy: { scannedAt: "desc" },
