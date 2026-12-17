@@ -42,7 +42,9 @@ watch(
   () => props.modelValue,
   (open) => {
     if (open) {
-      message.value = `Bonjour ${props.ticket.firstName}, voici votre billet pour ${props.ticket.event.name} le ${formatDate(props.ticket.event.startsAt)}. Présentez ce QR code et votre pièce d'identité à l'entrée.`;
+      const names = props.ticket.secondFirstName ? `${props.ticket.firstName} et ${props.ticket.secondFirstName}` : props.ticket.firstName;
+      const what = props.ticket.secondFirstName ? "votre billet couple" : "votre billet";
+      message.value = `Bonjour ${names}, voici ${what} pour ${props.ticket.event.name} le ${formatDate(props.ticket.event.startsAt)}. Présentez ce QR code et ${props.ticket.secondFirstName ? "vos pièces" : "votre pièce"} d'identité à l'entrée.`;
     }
   },
   { immediate: true },

@@ -92,7 +92,7 @@ const routes: RouteRecordRaw[] = [
         meta: { roles: ["SUPER_ADMIN"] },
       },
       {
-        path: "admin/evenements/:eventId/template",
+        path: "admin/evenements/:eventId/classes/:categoryId/template",
         name: "template-editor",
         component: () => import("../views/admin/TemplateEditorView.vue"),
         meta: { roles: ["SUPER_ADMIN"] },

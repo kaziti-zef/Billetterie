@@ -7,6 +7,7 @@ export interface TicketFilters {
   search?: string;
   status?: Ticket["status"];
   entered?: boolean;
+  categoryId?: string;
 }
 
 export async function listTickets(
@@ -25,6 +26,9 @@ export async function createTicket(
     firstName: string;
     lastName: string;
     phone: string;
+    categoryId?: string;
+    secondFirstName?: string;
+    secondLastName?: string;
     force?: boolean;
   },
 ): Promise<Ticket> {
@@ -42,7 +46,7 @@ export async function getTicket(id: string): Promise<Ticket> {
 
 export async function updateTicket(
   id: string,
-  input: Partial<Pick<Ticket, "firstName" | "lastName" | "phone">>,
+  input: Partial<{ firstName: string; lastName: string; phone: string; secondFirstName: string; secondLastName: string }>,
 ): Promise<Ticket> {
   const { data } = await api.patch<{ data: Ticket }>(`/tickets/${id}`, input);
   return data.data;

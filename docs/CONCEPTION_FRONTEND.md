@@ -3,7 +3,7 @@
 > **Document de référence pour les agents IA qui codent ce projet.**
 > Suivez-le à la lettre. Si un point manque ou semble contradictoire, **ne l'inventez pas** : arrêtez-vous et signalez-le dans votre compte rendu.
 > Lisez d'abord [CONCEPTION_BACKEND.md](CONCEPTION_BACKEND.md) : rôles (section 2), règles métier (section 1), API (section 7) et **format du template (section 8)** s'appliquent ici sans exception.
-> Version 1.4 — 2026-12-17 (thème clair/sombre choisi par l'utilisateur §5.4, libellés de champs §10.2, en-têtes de sécurité §13)
+> Version 1.5 — 2026-12-17 (classes de billets et billet couple §7.5 bis ; avant : thème clair/sombre choisi par l’utilisateur §5.4, libellés de champs §10.2, en-têtes de sécurité §13)
 
 ---
 
@@ -133,7 +133,7 @@ frontend/
 | `/admin/comptes/nouveau`, `/admin/comptes/:id` | UserFormView | SUPER_ADMIN |
 | `/admin/evenements/nouveau` | EventFormView | SUPER_ADMIN |
 | `/admin/evenements/:eventId` | EventAdminView | SUPER_ADMIN |
-| `/admin/evenements/:eventId/template` | TemplateEditorView | SUPER_ADMIN |
+| `/admin/evenements/:eventId/classes/:categoryId/template` | TemplateEditorView | SUPER_ADMIN |
 
 Redirection de `/` :
 - `AGENT` → `/scan`
@@ -286,6 +286,14 @@ Objectif : **moins de 20 secondes** par billet.
 - `409 DUPLICATE_TICKET` → `ConfirmDialog` : « Un billet existe déjà pour cette personne (réf. BLT-…). Créer quand même ? » → renvoie avec `force: true`.
 - Succès → `/billets/:id?nouveau=1` (écran de détail, qui ouvre directement la feuille de partage).
 - Après partage, bouton « + Billet suivant » qui revient au formulaire vide.
+
+### 7.5 bis Classes de billets
+
+- **Admin** : l'onglet **« Classes de billets »** de la fiche événement liste les classes (nom, prix, 1 ou 2 personnes, nombre de billets, aperçu du billet) avec « Ajouter une classe », modifier, supprimer (désactivé si la classe a des billets ou est la dernière) et « Créer / Modifier le template ». L'éditeur s'ouvre sur `/admin/evenements/:eventId/classes/:categoryId/template`. La checklist « Préparer l'événement » signale les classes sans visuel. Le Résumé affiche la recette et un tableau par classe.
+- **Gestionnaire** : à la création, choix de la classe (cartes avec le prix) quand l'événement en a plusieurs ; pour une classe couple, bloc « Deuxième personne » (nom, prénom obligatoires). Le formulaire nom / prénom / téléphone ne change pas. La liste montre la classe et la deuxième personne, avec un filtre par classe.
+- **Agent** : les templates de toutes les classes sont préchargés ; le résultat affiche la classe et, pour un couple, les deux noms en grand, avec le rappel de vérifier les deux pièces d'identité.
+- **Couleur de l'application** : celle du template de la première classe qui en a un.
+- **Template par défaut** : affiche aussi la classe et la deuxième personne d'un billet couple.
 
 ### 7.6 Gestionnaire — Détail d'un billet (`/billets/:ticketId`)
 
@@ -468,7 +476,7 @@ Le même moteur sert à l'aperçu, au téléchargement, au partage et à l'édit
 Le template est mis en avant dans la liste des événements (« Billet par défaut — ajoutez votre visuel »), la carte **« Préparer l'événement »** de la fiche admin (template en premier) et l'onglet **« Template du billet »**. Le parcours tient en trois étapes :
 
 1. **Importer une image de fond** décorée, **sans texte** (PNG ou JPEG, 5 Mo max., petit côté ≥ 300 px et grand côté ≥ 600 px, 4000 px max., 1080 px conseillé sur le grand côté), par glisser-déposer ou bouton.
-2. **Dessiner les zones** (§10) : choisir un élément (Nom de l'événement, Nom et prénoms, Téléphone, Code du billet, QR code, Date, Heure, Lieu, Texte libre ; Nom et Prénom séparés ne sont proposés que s'ils sont déjà sur le billet) puis tracer sa zone sur l'image à la souris ou au doigt. Régler pour chaque zone la taille du texte, la police, le gras, les majuscules, l'alignement et la couleur. Vérifier les couleurs de l'application dans l'onglet « Couleurs de l'app ».
+2. **Dessiner les zones** (§10) : choisir un élément (Nom de l'événement, Nom et prénoms, 2e personne (classes couple), Classe, Prix, Téléphone, Code du billet, QR code, Date, Heure, Lieu, Texte libre ; Nom et Prénom séparés ne sont proposés que s'ils sont déjà sur le billet) puis tracer sa zone sur l'image à la souris ou au doigt. Régler pour chaque zone la taille du texte, la police, le gras, les majuscules, l'alignement et la couleur. Vérifier les couleurs de l'application dans l'onglet « Couleurs de l'app ».
 3. **Enregistrer** → `PUT /events/:id/template` (impossible tant que la zone du QR code n'est pas placée).
 
 Tant qu'un événement n'a pas de template, le **template par défaut** (9.4) est utilisé : l'app fonctionne donc dès le premier jour, même sans visuel.

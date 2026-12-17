@@ -36,6 +36,24 @@ export interface Event {
   myTicketCount?: number;
 }
 
+/** Classe de billet d'un événement (Standard, VIP, Couple…). */
+export interface TicketCategory {
+  id: string;
+  name: string;
+  /** Prix en francs CFA. */
+  price: number;
+  /** Personnes par billet : 1, ou 2 pour un billet couple (un QR, deux noms). */
+  seats: 1 | 2;
+  position: number;
+  hasTemplate: boolean;
+  templateVersion: number | null;
+  templateUpdatedAt: string | null;
+  /** Nombre de billets de la classe (fourni à l'admin uniquement). */
+  ticketCount?: number;
+}
+
+export type TicketCategoryRef = Pick<TicketCategory, "id" | "name" | "seats">;
+
 export interface Page<T> {
   data: T[];
   pagination: { page: number; pageSize: number; total: number };
@@ -46,7 +64,12 @@ export interface Ticket {
   reference: string;
   firstName: string;
   lastName: string;
+  secondFirstName: string | null;
+  secondLastName: string | null;
   phone: string;
+  category: TicketCategoryRef;
+  /** Prix payé, figé à la création du billet (francs CFA). */
+  price: number;
   status: TicketStatus;
   createdAt: string;
   createdBy: { id: string; name: string };
@@ -81,7 +104,7 @@ export interface ScanResponse {
   allowedDecisions: ScanDecision[];
   noteRequiredForAccept: boolean;
   decision: ScanDecision | null;
-  ticket: Pick<Ticket, "reference" | "firstName" | "lastName" | "status"> | null;
+  ticket: Pick<Ticket, "reference" | "firstName" | "lastName" | "secondFirstName" | "secondLastName" | "status" | "category"> | null;
   history: {
     scanCount: number;
     entryCount: number;
@@ -98,7 +121,7 @@ export interface ScanLog {
   gate: string | null;
   scannedAt: string;
   scannedBy: { id: string; name: string };
-  ticket: Pick<Ticket, "id" | "reference" | "firstName" | "lastName"> | null;
+  ticket: Pick<Ticket, "id" | "reference" | "firstName" | "lastName" | "secondFirstName" | "secondLastName"> | null;
 }
 
 export interface MyScanRecord {
@@ -107,7 +130,7 @@ export interface MyScanRecord {
   decision: ScanDecision | null;
   gate: string | null;
   scannedAt: string;
-  ticket: Pick<Ticket, "reference" | "firstName" | "lastName"> | null;
+  ticket: Pick<Ticket, "reference" | "firstName" | "lastName" | "secondFirstName" | "secondLastName"> | null;
 }
 
 export interface TicketScanRecord {

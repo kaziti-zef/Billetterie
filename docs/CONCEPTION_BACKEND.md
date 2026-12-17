@@ -3,7 +3,7 @@
 > **Document de référence pour les agents IA qui codent ce projet.**
 > Suivez-le à la lettre. Si un point manque ou semble contradictoire, **ne l'inventez pas** : arrêtez-vous et signalez-le dans votre compte rendu (section « Questions ouvertes »).
 > Le frontend est décrit dans [CONCEPTION_FRONTEND.md](CONCEPTION_FRONTEND.md). Les deux documents partagent le **format de template** (section 8), qui doit rester identique des deux côtés.
-> Version 2.5 — 2026-12-17 (ajouts : `phone` §8.1, `label` §8.2, `theme.primary` §8.3, ETag avec date §7.6, révocation des sessions et durcissements §11)
+> Version 2.6 — 2026-12-17 (classes de billets avec prix et template, billet couple : R1, §5.1 bis, §5.2 bis, §7.6, §7.7, §8.1 ; avant : `phone`, `label`, `theme.primary`, révocation des sessions §11)
 
 ---
 
@@ -18,7 +18,7 @@ Application de billetterie nominative pour des événements. Elle sert à deux c
 
 | # | Règle |
 |---|-------|
-| R1 | **Un billet par personne.** Pas de billet multi-personnes. Un « couple » = deux billets distincts. |
+| R1 | **Un billet = un QR nominatif.** Par défaut une personne ; une classe à **2 places** (billet couple) porte deux noms sur un seul QR, et l'agent vérifie les deux pièces d'identité (§5.6). |
 | R2 | Le billet ne contient que **nom, prénom, téléphone**. Aucune photo, aucune pièce d'identité stockée. |
 | R3 | La vérification d'identité est faite **par l'agent**, en comparant la pièce d'identité présentée (nom + photo) avec le nom affiché au scan. Le système n'automatise pas cette comparaison. |
 | R4 | **On scanne à chaque entrée. On ne scanne jamais à la sortie.** |
@@ -329,6 +329,12 @@ model Scan {
 
 > `directUrl` sert aux migrations, car en production `DATABASE_URL` passe par le pooler de connexions de Neon (voir section 10). En local, mettre la même valeur dans les deux.
 
+### 5.1 bis Classes de billets
+
+Chaque événement a **au moins une classe** (`ticket_categories`) : `name` (unique dans l'événement), `price` (entier en francs CFA, 0 = gratuit), `seats` (1, ou 2 pour un billet couple), `position` (ordre d'affichage). Un événement créé reçoit une classe « Standard » (prix 0, 1 place). Chaque classe a **zéro ou un template** (`ticket_templates.categoryId` unique ; `eventId` conservé pour les contrôles d'accès).
+
+Un billet appartient à une classe (`categoryId`) et garde son **prix au moment de la création** (`tickets.price`) : modifier le prix d'une classe ne touche pas les billets déjà créés. Une classe ne peut changer de nombre de places, ni être supprimée, si elle contient des billets ; la dernière classe d'un événement ne peut pas être supprimée. Supprimer une classe supprime son template.
+
 ### 5.2 Notions dérivées (jamais stockées)
 
 | Notion | Définition |
@@ -341,6 +347,10 @@ model Scan {
 | **Personnes venues** (stats) | Nombre de billets distincts ayant `entryCount ≥ 1`. |
 
 Ne jamais ajouter de colonne `isPresent`, `checkedIn`, `scanCount`, etc. (R7). Ces valeurs sont calculées par requête (agrégat Prisma `_count` / `groupBy`, ou sous-requête).
+
+### 5.2 bis Billet couple
+
+Classe à 2 places : un seul `qrToken`, le titulaire (`firstName`, `lastName`, `phone`) et une deuxième personne (`secondFirstName`, `secondLastName`, obligatoires). Pour une classe à 1 place, ces deux champs sont refusés. Au scan, le verdict est calculé comme pour un billet simple (§6.1) ; le message rappelle de vérifier les deux pièces d'identité, et une décision `ACCEPTE` fait entrer les deux personnes. Statistiques : `attendees` compte les personnes (un billet couple entré = 2), `ticketsEntered` les billets.
 
 ### 5.3 Formats
 
@@ -553,16 +563,23 @@ Réponse de `stats` :
 }
 ```
 
-### 7.6 Templates de billet
-
-Un événement a **zéro ou un** template. Sans template, le frontend utilise son template par défaut intégré.
+### 7.6 Classes et templates de billet
 
 | Méthode | Route | Accès | Description |
 |---------|-------|-------|-------------|
-| GET | `/api/events/:id/template` | SUPER_ADMIN, GESTIONNAIRE ou AGENT affecté | `{ data: { width, height, layout, version, updatedAt, backgroundUrl } }`. `404` s'il n'y a pas de template. |
-| GET | `/api/events/:id/template/background` | idem | Renvoie l'image brute (`Content-Type` = `backgroundMime`). En-têtes : `Cache-Control: private, max-age=3600` et `ETag` = `"<eventId>-v<version>-<updatedAt en ms>"` (la date distingue un template supprimé puis recréé, dont la version repart à 1) ; répondre `304` si `If-None-Match` correspond. |
-| PUT | `/api/events/:id/template` | SUPER_ADMIN | `multipart/form-data` : champ fichier `background` (**optionnel** si un template existe déjà) + champ texte `layout` (JSON, obligatoire). Crée ou remplace ; `version += 1`. |
-| DELETE | `/api/events/:id/template` | SUPER_ADMIN | Supprime le template (retour au template par défaut). |
+| GET | `/api/events/:id/categories` | SUPER_ADMIN, GESTIONNAIRE ou AGENT affecté | Classes de l'événement, triées : `{ id, name, price, seats, position, hasTemplate, templateVersion, templateUpdatedAt }` (+ `ticketCount` pour l'admin). |
+| POST | `/api/events/:id/categories` | SUPER_ADMIN | Body `{ name, price, seats? }` → `201`. Nom déjà pris → `409 CATEGORY_NAME_TAKEN`. |
+| PATCH | `/api/events/:id/categories/:categoryId` | SUPER_ADMIN | Body partiel `{ name?, price?, seats?, position? }`. Changer `seats` d'une classe qui a des billets → `422 CATEGORY_IN_USE`. |
+| DELETE | `/api/events/:id/categories/:categoryId` | SUPER_ADMIN | `204`. Classe avec billets → `422 CATEGORY_IN_USE` ; dernière classe → `422 LAST_CATEGORY`. |
+
+Chaque classe a **zéro ou un** template ; sans template, le frontend utilise son template par défaut intégré. Une classe qui n'appartient pas à l'événement de l'URL → `404`.
+
+| Méthode | Route | Accès | Description |
+|---------|-------|-------|-------------|
+| GET | `/api/events/:id/categories/:categoryId/template` | SUPER_ADMIN, GESTIONNAIRE ou AGENT affecté | `{ data: { width, height, layout, version, updatedAt, backgroundUrl } }`. `404` s'il n'y a pas de template. |
+| GET | `…/template/background` | idem | Renvoie l'image brute (`Content-Type` = `backgroundMime`). En-têtes : `Cache-Control: private, max-age=3600` et `ETag` = `"<categoryId>-v<version>-<updatedAt en ms>"` ; répondre `304` si `If-None-Match` correspond. |
+| PUT | `…/template` | SUPER_ADMIN | `multipart/form-data` : champ fichier `background` (**optionnel** si un template existe déjà) + champ texte `layout` (JSON, obligatoire). Crée ou remplace ; `version += 1`. |
+| DELETE | `…/template` | SUPER_ADMIN | Supprime le template de la classe (retour au template par défaut). |
 
 Contrôles du `PUT` :
 - Fichier : `image/png` ou `image/jpeg` uniquement (vérifier les **octets magiques**, pas seulement le mime déclaré), ≤ 5 Mo (`413 FILE_TOO_LARGE`).
@@ -599,7 +616,11 @@ Contrôles du `PUT` :
   "entryCount": 2,
   "lastScan": { "at": "2026-12-20T21:14:03Z", "gate": "B", "result": "REENTREE", "decision": "ACCEPTE" },
   "event": { "id": "uuid", "name": "Soirée X", "startsAt": "...", "location": "..." },
-  "qrPayload": "BLT1:<qrToken>"
+  "qrPayload": "BLT1:<qrToken>",
+  "category": { "id": "uuid", "name": "Couple", "seats": 2 },
+  "price": 20000,
+  "secondFirstName": "Brenda",
+  "secondLastName": "Fotso"
 }
 ```
 - `qrPayload` est présent dans la création et le détail, **absent** de la liste.
@@ -607,8 +628,9 @@ Contrôles du `PUT` :
 
 **Création d'un billet** — body :
 ```json
-{ "firstName": "Jean-Paul", "lastName": "Mbarga", "phone": "690000000", "force": false }
+{ "firstName": "Jean-Paul", "lastName": "Mbarga", "phone": "690000000", "categoryId": "uuid", "force": false }
 ```
+`categoryId` facultatif (par défaut : la première classe de l'événement). Pour une classe à 2 places, `secondFirstName` et `secondLastName` sont obligatoires ; pour une classe à 1 place, ils sont refusés. Le billet prend le prix de la classe (`price`). La classe ne change plus ensuite ; `PATCH` corrige les noms (y compris la deuxième personne) et le téléphone. La liste accepte le filtre `categoryId`, et la recherche porte aussi sur la deuxième personne. `stats` ajoute `revenue` (somme des prix des billets valides), `ticketsEntered` et `byCategory[]` (`ticketsValid`, `revenue`, `attendees` par classe).
 Étapes :
 1. Vérifier l'accès (rôle + affectation) puis que l'événement est `OUVERT` (sinon `422 EVENT_NOT_OPEN`).
 2. Normaliser les champs (5.3).
@@ -709,6 +731,9 @@ Toutes les coordonnées sont en **pixels de l'image de fond**, origine en haut �
 | `eventLocation` | Lieu (vide si non renseigné) |
 | `reference` | Référence du billet `BLT-XXXX-XXXX` |
 | `customText` | Texte fixe donné dans la propriété `text` (ex. « Pièce d'identité obligatoire ») |
+| `secondFullName` | Deuxième personne d'un billet couple, précédée de « & » (vide sinon) |
+| `category` | Nom de la classe du billet (« VIP ») |
+| `price` | Prix du billet (« 15 000 FCFA », « Gratuit ») |
 | `qr` | Le QR code (`BLT1:<qrToken>`) |
 
 ### 8.2 Règles de validation (schéma zod dans `templates/layout.schema.ts`)
@@ -924,7 +949,7 @@ Chaque étape doit compiler, passer le lint et ses tests avant de passer à la s
 - Génération du billet (image/PDF) côté serveur.
 - Mode hors-ligne du scanner.
 - Scan à la sortie, jauge « personnes actuellement présentes ».
-- Billets multi-personnes, plusieurs templates par événement (catégories VIP…).
+- Billets pour plus de deux personnes.
 - Refresh tokens, 2FA.
 - Suppression physique de données.
 

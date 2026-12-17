@@ -63,3 +63,15 @@ export function safeFilename(value: string): string {
     .replace(/^-|-$/g, "")
     .toLowerCase();
 }
+
+const priceFormatter = new Intl.NumberFormat("fr-FR", { maximumFractionDigits: 0 });
+
+/** Montant en francs CFA : « 15 000 FCFA » (recettes, totaux). */
+export function formatAmount(value: number): string {
+  return `${priceFormatter.format(value).replace(/\u202f|\u00a0/g, " ")} FCFA`;
+}
+
+/** Prix d'un billet : « 15 000 FCFA », ou « Gratuit » pour 0. */
+export function formatPrice(value: number): string {
+  return value === 0 ? "Gratuit" : formatAmount(value);
+}

@@ -7,7 +7,9 @@ import { createTicket } from "../../api/tickets";
 import { getEvent } from "../../api/events";
 import type { Event } from "../../api/types";
 import { useToast } from "../../composables/useToast";
-import TicketForm from "../../components/tickets/TicketForm.vue";
+import TicketForm, { type TicketFormValue } from "../../components/tickets/TicketForm.vue";
+import { listCategories } from "../../api/categories";
+import type { TicketCategory } from "../../api/types";
 import BaseCard from "../../components/ui/BaseCard.vue";
 import BaseSpinner from "../../components/ui/BaseSpinner.vue";
 import ConfirmDialog from "../../components/ui/ConfirmDialog.vue";
@@ -21,9 +23,10 @@ const loading = ref(true);
 const saving = ref(false);
 const duplicateOpen = ref(false);
 const duplicateMessage = ref("");
-const pending = ref<{ firstName: string; lastName: string; phone: string } | null>(null);
+const categories = ref<TicketCategory[]>([]);
+const pending = ref<Omit<TicketFormValue, "force"> | null>(null);
 
-async function submit(input: { firstName: string; lastName: string; phone: string; force: boolean }): Promise<void> {
+async function submit(input: TicketFormValue): Promise<void> {
   const { force, ...values } = input;
   if (!force) pending.value = values;
   saving.value = true;
@@ -54,7 +57,9 @@ async function forceCreate(): Promise<void> {
 
 onMounted(async () => {
   try {
-    event.value = await getEvent(eventId);
+    const [eventData, categoryData] = await Promise.all([getEvent(eventId), listCategories(eventId)]);
+    event.value = eventData;
+    categories.value = categoryData;
     if (event.value.status !== "OUVERT") {
       toast.info("La création de billets est réservée aux événements ouverts.");
       await router.replace(`/evenements/${eventId}/billets`);
@@ -90,6 +95,7 @@ onMounted(async () => {
       class="mt-6"
     >
       <TicketForm
+        :categories="categories"
         :loading="saving"
         @submit="submit"
       />

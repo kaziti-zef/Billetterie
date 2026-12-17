@@ -1,5 +1,5 @@
 import QRCode from "qrcode";
-import { formatDate, formatTime } from "../lib/format";
+import { formatDate, formatPrice, formatTime } from "../lib/format";
 import { formatPhone } from "../lib/phone";
 import { defaultTemplate } from "./defaultTemplate";
 import { layoutSchema, type TicketLayout } from "./layout.schema";
@@ -9,6 +9,12 @@ export interface TicketRenderData {
   lastName: string;
   /** Absent au scan : l'API ne renvoie jamais le téléphone à l'agent. */
   phone?: string | null;
+  /** Deuxième personne d'un billet couple. */
+  secondFirstName?: string | null;
+  secondLastName?: string | null;
+  /** Classe et prix du billet (« VIP », 15000). */
+  categoryName?: string | null;
+  price?: number | null;
   reference: string;
   qrPayload: string | null;
   eventName: string;
@@ -36,6 +42,10 @@ function fieldValue(
     case "phone": return data.phone ? formatPhone(data.phone) : "";
     // Nom puis prénoms, tels que saisis (l'option « MAJ » de la zone met tout en capitales).
     case "fullName": return `${data.lastName} ${data.firstName}`;
+    // « & » distingue la deuxième personne d'un billet couple sur n'importe quel visuel.
+    case "secondFullName": return data.secondLastName ? `& ${data.secondLastName} ${data.secondFirstName ?? ""}`.trim() : "";
+    case "category": return data.categoryName ?? "";
+    case "price": return data.price === undefined || data.price === null ? "" : formatPrice(data.price);
     case "eventName": return data.eventName;
     case "eventDate": return formatDate(data.eventStartsAt);
     case "eventTime": return formatTime(data.eventStartsAt);

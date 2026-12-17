@@ -1,6 +1,7 @@
 import { ref } from "vue";
 import { defineStore } from "pinia";
 import { getEvent } from "../api/events";
+import { listCategories } from "../api/categories";
 import { getTemplate, getTemplateBackground } from "../api/templates";
 import { applyEventColor } from "../theme/eventTheme";
 import { analyzeImage } from "../theme/palette";
@@ -30,14 +31,18 @@ function readStored(): EventTheme | null {
 }
 
 /**
- * Couleur d'un événement, déduite de son template : celle choisie par l'admin
- * (`layout.theme.primary`), sinon la couleur vive dominante du fond. Sans template : aucune.
+ * Couleur d'un événement : celle du template de sa première classe qui en a un
+ * (`layout.theme.primary` choisie par l'admin, sinon la couleur vive dominante du fond).
+ * Aucune classe avec template : pas de couleur (accent neutre).
  */
 export async function resolveEventColor(eventId: string): Promise<string | null> {
-  const template = await getTemplate(eventId);
+  const categories = await listCategories(eventId);
+  const withTemplate = categories.find((category) => category.hasTemplate);
+  if (!withTemplate) return null;
+  const template = await getTemplate(eventId, withTemplate.id);
   if (!template) return null;
   if (template.layout.theme?.primary) return template.layout.theme.primary;
-  const background = await getTemplateBackground(eventId, template);
+  const background = await getTemplateBackground(eventId, withTemplate.id, template);
   return analyzeImage(background).accent;
 }
 

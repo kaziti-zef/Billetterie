@@ -9,7 +9,7 @@ import type { Event, Ticket, TicketScanRecord } from "../../api/types";
 import { useAuthStore } from "../../stores/auth";
 import { useThemeStore } from "../../stores/theme";
 import { useToast } from "../../composables/useToast";
-import { formatDateTime, scanDecisionLabel, scanResultLabel, ticketStatusLabel, ticketStatusTone } from "../../lib/format";
+import { formatDateTime, formatPrice, scanDecisionLabel, scanResultLabel, ticketStatusLabel, ticketStatusTone } from "../../lib/format";
 import { formatPhone } from "../../lib/phone";
 import { loadRenderableTemplate } from "../../ticket-render/loadTemplate";
 import { defaultTemplate } from "../../ticket-render/defaultTemplate";
@@ -62,6 +62,10 @@ const renderData = computed<TicketRenderData | null>(() => {
     firstName: ticket.value.firstName,
     lastName: ticket.value.lastName,
     phone: ticket.value.phone,
+    secondFirstName: ticket.value.secondFirstName,
+    secondLastName: ticket.value.secondLastName,
+    categoryName: ticket.value.category.name,
+    price: ticket.value.price,
     reference: ticket.value.reference,
     qrPayload: ticket.value.qrPayload ?? null,
     eventName: ticket.value.event.name,
@@ -80,7 +84,7 @@ async function load(): Promise<void> {
     if (auth.user?.role === "GESTIONNAIRE") void theme.setEvent(result.event.id);
     const [eventData, templateData, scanData] = await Promise.all([
       getEvent(result.event.id),
-      loadRenderableTemplate(result.event.id),
+      loadRenderableTemplate(result.event.id, result.category.id),
       ticketScans(ticketId),
     ]);
     event.value = eventData;
@@ -94,7 +98,7 @@ async function load(): Promise<void> {
   }
 }
 
-async function saveChanges(value: { firstName: string; lastName: string; phone: string }): Promise<void> {
+async function saveChanges(value: { firstName: string; lastName: string; phone: string; secondFirstName?: string; secondLastName?: string }): Promise<void> {
   saving.value = true;
   try {
     ticket.value = await updateTicket(ticketId, value);
@@ -322,6 +326,23 @@ onMounted(load);
                   Prénom
                 </dt><dd class="font-medium">
                   {{ ticket.firstName }}
+                </dd>
+              </div>
+              <div
+                v-if="ticket.secondLastName"
+                class="flex justify-between gap-4 px-4 py-2.5"
+              >
+                <dt class="text-fg-muted">
+                  2e personne
+                </dt><dd class="text-right font-medium">
+                  <span class="uppercase">{{ ticket.secondLastName }}</span> {{ ticket.secondFirstName }}
+                </dd>
+              </div>
+              <div class="flex justify-between gap-4 px-4 py-2.5">
+                <dt class="text-fg-muted">
+                  Classe
+                </dt><dd class="text-right font-medium">
+                  {{ ticket.category.name }} <span class="font-normal text-fg-muted">· {{ formatPrice(ticket.price) }}</span>
                 </dd>
               </div>
               <div class="flex justify-between gap-4 px-4 py-2.5">

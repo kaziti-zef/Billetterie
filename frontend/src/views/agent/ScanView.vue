@@ -6,7 +6,8 @@ import zxingWasmUrl from "zxing-wasm/reader/zxing_reader.wasm?url";
 import { listEvents } from "../../api/events";
 import { ApiError } from "../../api/client";
 import { decideScan, scanReference, scanToken } from "../../api/scans";
-import type { Event, ScanDecision, ScanResponse } from "../../api/types";
+import type { Event, ScanDecision, ScanResponse, TicketCategory } from "../../api/types";
+import { listCategories } from "../../api/categories";
 import { loadRenderableTemplate } from "../../ticket-render/loadTemplate";
 import { defaultTemplate } from "../../ticket-render/defaultTemplate";
 import { loadTemplateFonts } from "../../ticket-render/fonts";
@@ -43,7 +44,17 @@ useWakeLock();
 
 const events = ref<Event[]>([]);
 const event = ref<Event | null>(null);
-const template = ref<RenderableTemplate>(defaultTemplate);
+/** Template de chaque classe de l'événement (préchargés pour un affichage immédiat au scan). */
+const templates = ref<Record<string, RenderableTemplate>>({});
+const categories = ref<TicketCategory[]>([]);
+const resultTemplate = computed(() => {
+  const categoryId = result.value?.ticket?.category.id;
+  return (categoryId && templates.value[categoryId]) || defaultTemplate;
+});
+const resultPrice = computed(() => {
+  const categoryId = result.value?.ticket?.category.id;
+  return categories.value.find((category) => category.id === categoryId)?.price ?? null;
+});
 const loading = ref(true);
 const loadingTemplate = ref(false);
 const loadingError = ref(false);
@@ -75,7 +86,8 @@ function chooseEvent(id: string): void {
   resetResult();
   if (!selected) {
     scanner.selectEvent("");
-    template.value = defaultTemplate;
+    templates.value = {};
+    categories.value = [];
     return;
   }
   scanner.selectEvent(id);
@@ -85,11 +97,21 @@ function chooseEvent(id: string): void {
 async function prepareTemplate(selected: Event): Promise<void> {
   loadingTemplate.value = true;
   try {
-    template.value = await loadRenderableTemplate(selected.id);
+    categories.value = await listCategories(selected.id);
+    const entries = await Promise.all(
+      categories.value.map(async (category) => {
+        try {
+          return [category.id, category.hasTemplate ? await loadRenderableTemplate(selected.id, category.id) : defaultTemplate] as const;
+        } catch {
+          return [category.id, defaultTemplate] as const;
+        }
+      }),
+    );
+    templates.value = Object.fromEntries(entries);
     await loadTemplateFonts();
   } catch (error) {
-    template.value = defaultTemplate;
-    toast.error(error instanceof ApiError ? error.message : "Le template n'a pas pu être chargé ; le modèle par défaut sera utilisé.");
+    templates.value = {};
+    toast.error(error instanceof ApiError ? error.message : "Les billets de l'événement n'ont pas pu être chargés ; le modèle par défaut sera utilisé.");
   } finally {
     loadingTemplate.value = false;
   }
@@ -485,7 +507,8 @@ onMounted(load);
             :result="result"
             :raw-token="rawToken"
             :event="event"
-            :template="template"
+            :template="resultTemplate"
+            :price="resultPrice"
             :deciding="processing"
             @decide="decide"
             @next="resetResult"

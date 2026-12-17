@@ -24,10 +24,13 @@ import {
   Type,
   User,
   UserRound,
+  Banknote,
+  Ticket,
 } from "lucide-vue-next";
 import { ApiError } from "../../api/client";
 import { getEvent } from "../../api/events";
 import { getTemplate, getTemplateBackground, saveTemplate, type TemplateData } from "../../api/templates";
+import { listCategories } from "../../api/categories";
 import { useToast } from "../../composables/useToast";
 import { useThemeStore } from "../../stores/theme";
 import { contrastRatio } from "../../lib/color";
@@ -54,10 +57,16 @@ type Panel = "zone" | "couleurs";
 interface Rect { x: number; y: number; width: number; height: number }
 
 /** Éléments que l'admin peut placer sur le billet, dans l'ordre où on les propose. */
-/** `legacy` : champs séparés Nom / Prénom, proposés seulement s'ils sont déjà sur le billet. */
-const ELEMENTS: { key: FieldKey; label: string; icon: Component; single: boolean; legacy?: boolean }[] = [
+/**
+ * `legacy` : champs séparés Nom / Prénom, proposés seulement s'ils sont déjà sur le billet.
+ * `couple` : proposé seulement pour une classe à 2 places (ou s'il est déjà sur le billet).
+ */
+const ELEMENTS: { key: FieldKey; label: string; icon: Component; single: boolean; legacy?: boolean; couple?: boolean }[] = [
   { key: "eventName", label: "Nom de l'événement", icon: Type, single: true },
   { key: "fullName", label: "Nom et prénoms", icon: UserRound, single: true },
+  { key: "secondFullName", label: "2e personne", icon: UserRound, single: true, couple: true },
+  { key: "category", label: "Classe", icon: Ticket, single: true },
+  { key: "price", label: "Prix", icon: Banknote, single: true },
   { key: "lastName", label: "Nom", icon: User, single: true, legacy: true },
   { key: "firstName", label: "Prénom", icon: User, single: true, legacy: true },
   { key: "phone", label: "Téléphone", icon: Phone, single: true },
@@ -86,6 +95,10 @@ const router = useRouter();
 const toast = useToast();
 const theme = useThemeStore();
 const eventId = String(route.params.eventId);
+const categoryId = String(route.params.categoryId);
+const categoryName = ref("Standard");
+const categoryPrice = ref(0);
+const categorySeats = ref<1 | 2>(1);
 const eventName = ref("Votre événement");
 const eventStartsAt = ref(new Date().toISOString());
 const eventLocation = ref<string | null>(null);
@@ -126,7 +139,13 @@ const needsVisual = computed(() => !bitmap.value && !templateExists.value);
 const selectedField = computed(() => layout.value.fields[selectedIndex.value] ?? null);
 const selectedText = computed(() => (selectedField.value && selectedField.value.key !== "qr" ? (selectedField.value as TextLayoutField) : null));
 const selectedQr = computed(() => (selectedField.value?.key === "qr" ? (selectedField.value as QrLayoutField) : null));
-const paletteElements = computed(() => ELEMENTS.filter((element) => !element.legacy || placedKeys.value.has(element.key)));
+const paletteElements = computed(() =>
+  ELEMENTS.filter((element) => {
+    if (placedKeys.value.has(element.key)) return true;
+    if (element.legacy) return false;
+    return !element.couple || categorySeats.value === 2;
+  }),
+);
 const placedKeys = computed(() => new Set(layout.value.fields.map((field) => field.key)));
 const scale = computed(() => (canvasDisplayWidth.value > 0 ? canvasDisplayWidth.value / width.value : 1));
 const minQrSize = computed(() => Math.max(200, Math.ceil(0.2 * Math.min(width.value, height.value))));
@@ -134,6 +153,10 @@ const previewData = computed<TicketRenderData>(() => ({
   firstName: "Jean-Paul",
   lastName: sampleLastName.value,
   phone: "+237690000000",
+  secondFirstName: "Brenda",
+  secondLastName: "FOTSO",
+  categoryName: categoryName.value,
+  price: categoryPrice.value,
   reference: "BLT-7K3Q-9XPA",
   qrPayload: "BLT1:billet-test-qr",
   eventName: eventName.value,
@@ -589,7 +612,16 @@ function setBaseline(): void {
 async function load(): Promise<void> {
   loading.value = true;
   try {
-    const [event, template] = await Promise.all([getEvent(eventId), getTemplate(eventId) as Promise<TemplateData | null>]);
+    const [event, template, categories] = await Promise.all([
+      getEvent(eventId),
+      getTemplate(eventId, categoryId) as Promise<TemplateData | null>,
+      listCategories(eventId),
+    ]);
+    const category = categories.find((item) => item.id === categoryId);
+    if (!category) throw new Error("Classe de billet introuvable.");
+    categoryName.value = category.name;
+    categoryPrice.value = category.price;
+    categorySeats.value = category.seats;
     eventName.value = event.name;
     eventStartsAt.value = event.startsAt;
     eventLocation.value = event.location;
@@ -598,12 +630,12 @@ async function load(): Promise<void> {
       width.value = template.width;
       height.value = template.height;
       layout.value = structuredClone(template.layout);
-      bitmap.value = await createImageBitmap(await getTemplateBackground(eventId, template));
+      bitmap.value = await createImageBitmap(await getTemplateBackground(eventId, categoryId, template));
     }
     setBaseline();
     await loadTemplateFonts();
   } catch (error) {
-    toast.error(error instanceof ApiError ? error.message : "Impossible de charger le template.");
+    toast.error(error instanceof ApiError || error instanceof Error ? error.message : "Impossible de charger le template.");
     await router.replace(`/admin/evenements/${eventId}`);
   } finally {
     loading.value = false;
@@ -617,12 +649,12 @@ async function save(): Promise<void> {
   }
   saving.value = true;
   try {
-    await saveTemplate(eventId, layout.value, backgroundFile.value);
+    await saveTemplate(eventId, categoryId, layout.value, backgroundFile.value);
     templateExists.value = true;
     theme.invalidate(eventId);
     setBaseline();
     toast.success("Billet enregistré : les nouveaux billets utilisent ce modèle.");
-    await router.replace(`/admin/evenements/${eventId}?onglet=template`);
+    await router.replace(`/admin/evenements/${eventId}?onglet=classes`);
   } catch (error) {
     toast.error(error instanceof ApiError ? error.message : "Enregistrement impossible.");
   } finally {
@@ -682,7 +714,7 @@ onUnmounted(() => {
     >
     <button
       class="back-link"
-      @click="router.push(`/admin/evenements/${eventId}?onglet=template`)"
+      @click="router.push(`/admin/evenements/${eventId}?onglet=classes`)"
     >
       <ArrowLeft :size="16" />{{ eventName }}
     </button>
@@ -695,7 +727,7 @@ onUnmounted(() => {
       class="mx-auto mt-2 max-w-2xl"
     >
       <h1 class="page-title">
-        Billet de « {{ eventName }} »
+        Billet « {{ categoryName }} » <span class="font-normal text-fg-muted">· {{ eventName }}</span>
       </h1>
       <p class="mt-2 text-[0.9375rem] leading-relaxed text-fg-muted">
         Importez une image de fond décorée, <strong class="font-medium text-fg">sans texte</strong>. Vous dessinerez ensuite vous-même,
@@ -733,7 +765,7 @@ onUnmounted(() => {
       <header class="mt-2 flex flex-wrap items-end justify-between gap-3">
         <div class="min-w-0">
           <h1 class="page-title">
-            Billet de « {{ eventName }} »
+            Billet « {{ categoryName }} » <span class="font-normal text-fg-muted">· {{ eventName }}</span>
           </h1>
           <ol class="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-sm">
             <li

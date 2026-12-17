@@ -4,7 +4,20 @@ import type { Event, Page, ScanLog, User } from "./types";
 export interface EventStats {
   ticketsValid: number;
   ticketsCancelled: number;
+  /** Personnes venues (un billet couple entré compte pour 2). */
   attendees: number;
+  ticketsEntered: number;
+  /** Recette des billets valides, en francs CFA (prix figé de chaque billet). */
+  revenue: number;
+  byCategory: {
+    categoryId: string;
+    name: string;
+    price: number;
+    seats: number;
+    ticketsValid: number;
+    revenue: number;
+    attendees: number;
+  }[];
   acceptedEntries: number;
   totalScans: number;
   refusedScans: number;

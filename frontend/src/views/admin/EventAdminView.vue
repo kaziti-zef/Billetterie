@@ -5,7 +5,6 @@ import {
   ArrowLeft,
   CalendarDays,
   Check,
-  ImageUp,
   MapPin,
   Palette,
   Pencil,
@@ -30,16 +29,11 @@ import {
 } from "../../api/events";
 import { listTickets } from "../../api/tickets";
 import { listUsers, type UserRecord } from "../../api/users";
-import { deleteTemplate, getTemplate, type TemplateData } from "../../api/templates";
-import type { Event, ScanResult, ScanLog, Ticket } from "../../api/types";
+import { listCategories } from "../../api/categories";
+import type { Event, ScanResult, ScanLog, Ticket, TicketCategory } from "../../api/types";
 import { useToast } from "../../composables/useToast";
-import { formatDateTime, eventStatusLabel, eventStatusTone, scanDecisionLabel, scanResultLabel } from "../../lib/format";
-import { loadRenderableTemplate } from "../../ticket-render/loadTemplate";
-import { defaultTemplate } from "../../ticket-render/defaultTemplate";
-import type { RenderableTemplate, TicketRenderData } from "../../ticket-render/renderTicket";
-import { analyzeImage } from "../../theme/palette";
-import ThemePreview from "../../components/templates/ThemePreview.vue";
-import TicketPreview from "../../components/tickets/TicketPreview.vue";
+import { formatAmount, formatDateTime, formatPrice, eventStatusLabel, eventStatusTone, scanDecisionLabel, scanResultLabel } from "../../lib/format";
+import CategoriesPanel from "../../components/categories/CategoriesPanel.vue";
 import TicketListItem from "../../components/tickets/TicketListItem.vue";
 import BaseBadge from "../../components/ui/BaseBadge.vue";
 import BaseButton from "../../components/ui/BaseButton.vue";
@@ -51,10 +45,10 @@ import BaseSpinner from "../../components/ui/BaseSpinner.vue";
 import BaseModal from "../../components/ui/BaseModal.vue";
 import ConfirmDialog from "../../components/ui/ConfirmDialog.vue";
 
-type Tab = "resume" | "template" | "equipe" | "billets" | "scans";
+type Tab = "resume" | "classes" | "equipe" | "billets" | "scans";
 const tabs: { key: Tab; label: string }[] = [
   { key: "resume", label: "Résumé" },
-  { key: "template", label: "Template du billet" },
+  { key: "classes", label: "Classes de billets" },
   { key: "equipe", label: "Équipe" },
   { key: "billets", label: "Billets" },
   { key: "scans", label: "Scans" },
@@ -67,13 +61,17 @@ const event = ref<Event | null>(null);
 const stats = ref<EventStats | null>(null);
 const assignments = ref<Assignment[]>([]);
 const users = ref<UserRecord[]>([]);
-const templateInfo = ref<TemplateData | null>(null);
-const templatePreview = ref<RenderableTemplate>(defaultTemplate);
+const categories = ref<TicketCategory[]>([]);
 const ticketRows = ref<Ticket[]>([]);
 const ticketsTotal = ref(0);
 const scanRows = ref<ScanLog[]>([]);
 const scansTotal = ref(0);
-const initialTab = tabs.find((tab) => tab.key === route.query.onglet)?.key ?? "resume";
+/** « template » : ancien nom de l'onglet des classes (liens existants). */
+function tabFromQuery(value: unknown): Tab {
+  if (value === "template") return "classes";
+  return tabs.find((tab) => tab.key === value)?.key ?? "resume";
+}
+const initialTab = tabFromQuery(route.query.onglet);
 const activeTab = ref<Tab>(initialTab);
 const loading = ref(true);
 const saving = ref(false);
@@ -82,7 +80,6 @@ const statusToSet = ref<Event["status"] | null>(null);
 const assignmentOpen = ref(false);
 const selectedUserIds = ref<string[]>([]);
 const removeUser = ref<Assignment | null>(null);
-const deleteTemplateOpen = ref(false);
 const editOpen = ref(false);
 const editName = ref("");
 const editLocation = ref("");
@@ -112,17 +109,6 @@ const scanFilters = computed(() => ({
   decision: scanDecision.value || undefined,
   scannedById: scanAgentId.value || undefined,
 }));
-const sampleData = computed<TicketRenderData>(() => ({
-  firstName: "Jean-Paul",
-  lastName: "MBARGA",
-  phone: "+237690000000",
-  reference: "BLT-7K3Q-9XPA",
-  qrPayload: "BLT1:billet-test-qr",
-  eventName: event.value?.name ?? "Soirée X",
-  eventStartsAt: event.value?.startsAt ?? new Date().toISOString(),
-  eventLocation: event.value?.location ?? null,
-  cancelled: false,
-}));
 const statusAction = computed(() => {
   if (!event.value) return null;
   const action: Partial<Record<Event["status"], { status: Event["status"]; label: string }>> = {
@@ -132,18 +118,16 @@ const statusAction = computed(() => {
   };
   return action[event.value.status] ?? null;
 });
-const interfaceColor = computed(() => {
-  if (!templateInfo.value) return null;
-  if (templateInfo.value.layout.theme?.primary) return templateInfo.value.layout.theme.primary;
-  return templatePreview.value.background ? analyzeImage(templatePreview.value.background).accent : null;
-});
+const categoriesWithoutTemplate = computed(() => categories.value.filter((category) => !category.hasTemplate));
 const preparation = computed(() => [
   {
     key: "template",
-    title: "Billet aux couleurs de l'événement",
-    detail: templateInfo.value ? "Visuel personnalisé en place." : "Importez le visuel du billet : il donne aussi ses couleurs à l'application.",
-    done: Boolean(templateInfo.value),
-    action: templateInfo.value ? null : { label: "Créer le template", run: () => void router.push(`/admin/evenements/${eventId.value}/template`) },
+    title: "Classes de billets et leurs visuels",
+    detail: categoriesWithoutTemplate.value.length
+      ? `${categories.value.length} classe${categories.value.length > 1 ? "s" : ""} · sans visuel : ${categoriesWithoutTemplate.value.map((category) => category.name).join(", ")}`
+      : `${categories.value.map((category) => `${category.name} (${formatPrice(category.price)})`).join(" · ")}`,
+    done: categories.value.length > 0 && categoriesWithoutTemplate.value.length === 0,
+    action: categoriesWithoutTemplate.value.length ? { label: "Voir les classes", run: () => selectTab("classes") } : null,
     icon: Palette,
   },
   {
@@ -182,14 +166,14 @@ async function load(): Promise<void> {
   loading.value = true;
   error.value = false;
   try {
-    const [eventData, statData, teamData, usersData, ticketData, scanData, templateData] = await Promise.all([
+    const [eventData, statData, teamData, usersData, ticketData, scanData, categoryData] = await Promise.all([
       getEvent(eventId.value),
       getStats(eventId.value),
       listAssignments(eventId.value),
       listUsers({ page: 1, pageSize: 100 }),
       listTickets(eventId.value, { page: 1, pageSize: 20 }),
       listEventScans(eventId.value, { page: 1, pageSize: 20 }),
-      getTemplate(eventId.value),
+      listCategories(eventId.value),
     ]);
     event.value = eventData;
     stats.value = statData;
@@ -199,10 +183,7 @@ async function load(): Promise<void> {
     ticketsTotal.value = ticketData.pagination.total;
     scanRows.value = scanData.data;
     scansTotal.value = scanData.pagination.total;
-    templateInfo.value = templateData;
-    templatePreview.value = templateData
-      ? await loadRenderableTemplate(eventId.value)
-      : defaultTemplate;
+    categories.value = categoryData;
   } catch (cause) {
     error.value = true;
     toast.error(cause instanceof ApiError ? cause.message : "Impossible de charger l'événement.");
@@ -303,18 +284,14 @@ async function removeSelected(): Promise<void> {
   }
 }
 
-async function deleteCurrentTemplate(): Promise<void> {
-  saving.value = true;
+/** Rechargé après un ajout, une modification ou une suppression de classe (et ses stats). */
+async function reloadCategories(): Promise<void> {
   try {
-    await deleteTemplate(eventId.value);
-    templateInfo.value = null;
-    templatePreview.value = defaultTemplate;
-    deleteTemplateOpen.value = false;
-    toast.success("Template supprimé. Le modèle par défaut sera utilisé.");
+    const [categoryData, statData] = await Promise.all([listCategories(eventId.value), getStats(eventId.value)]);
+    categories.value = categoryData;
+    stats.value = statData;
   } catch (cause) {
-    toast.error(cause instanceof ApiError ? cause.message : "Suppression impossible.");
-  } finally {
-    saving.value = false;
+    toast.error(cause instanceof ApiError ? cause.message : "Impossible de recharger les classes.");
   }
 }
 
@@ -360,7 +337,7 @@ watch([scanResult, scanDecision, scanAgentId], () => void loadScans());
 watch(
   () => route.query.onglet,
   (value) => {
-    activeTab.value = tabs.find((tab) => tab.key === value)?.key ?? "resume";
+    activeTab.value = tabFromQuery(value);
   },
 );
 
@@ -496,7 +473,7 @@ onMounted(load);
           >
             {{ tab.label }}
             <span
-              v-if="tab.key === 'template' && !templateInfo"
+              v-if="tab.key === 'classes' && categoriesWithoutTemplate.length > 0"
               class="absolute -right-2.5 top-2.5 h-1.5 w-1.5 rounded-full bg-warn"
               aria-label="à faire"
             />
@@ -562,6 +539,64 @@ onMounted(load);
             </p>
           </div>
         </div>
+        <BaseCard padding="none">
+          <div class="flex flex-wrap items-baseline justify-between gap-2 px-4 pb-2 pt-4">
+            <h2 class="section-title">
+              Par classe
+            </h2>
+            <p class="text-sm text-fg-muted">
+              Recette (billets valides) : <span class="font-semibold text-fg tabular">{{ formatAmount(stats?.revenue ?? 0) }}</span>
+            </p>
+          </div>
+          <div class="overflow-x-auto">
+            <table class="w-full min-w-[420px] text-left text-[0.9375rem]">
+              <thead class="border-y border-line bg-surface-2/60 text-xs font-medium text-fg-muted">
+                <tr>
+                  <th class="px-4 py-2 font-medium">
+                    Classe
+                  </th>
+                  <th class="px-4 py-2 text-right font-medium">
+                    Prix
+                  </th>
+                  <th class="px-4 py-2 text-right font-medium">
+                    Billets
+                  </th>
+                  <th class="px-4 py-2 text-right font-medium">
+                    Venus
+                  </th>
+                  <th class="px-4 py-2 text-right font-medium">
+                    Recette
+                  </th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-line">
+                <tr
+                  v-for="row in stats?.byCategory ?? []"
+                  :key="row.categoryId"
+                >
+                  <td class="px-4 py-2.5 font-medium">
+                    {{ row.name }}<span
+                      v-if="row.seats === 2"
+                      class="ml-1.5 text-xs font-normal text-fg-muted"
+                    >couple</span>
+                  </td>
+                  <td class="px-4 py-2.5 text-right tabular text-fg-muted">
+                    {{ formatPrice(row.price) }}
+                  </td>
+                  <td class="px-4 py-2.5 text-right tabular">
+                    {{ row.ticketsValid }}
+                  </td>
+                  <td class="px-4 py-2.5 text-right tabular">
+                    {{ row.attendees }}
+                  </td>
+                  <td class="px-4 py-2.5 text-right font-semibold tabular">
+                    {{ formatAmount(row.revenue) }}
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </BaseCard>
         <div class="grid gap-4 md:grid-cols-2">
           <BaseCard padding="none">
             <h2 class="section-title px-4 pb-2 pt-4">
@@ -606,106 +641,16 @@ onMounted(load);
         </div>
       </section>
 
-      <!-- Template du billet -->
+      <!-- Classes de billets -->
       <section
-        v-else-if="activeTab === 'template'"
+        v-else-if="activeTab === 'classes'"
         class="mt-6"
       >
-        <div class="grid items-start gap-8 lg:grid-cols-[300px_minmax(0,1fr)]">
-          <div class="mx-auto w-full max-w-[260px] lg:max-w-none">
-            <TicketPreview
-              :template="templatePreview"
-              :data="sampleData"
-            />
-            <p class="mt-2 text-center text-xs text-fg-subtle">
-              {{ templateInfo ? `Visuel ${templateInfo.width} × ${templateInfo.height} px` : "Modèle par défaut" }} · données d'exemple
-            </p>
-          </div>
-
-          <div
-            v-if="templateInfo"
-            class="space-y-6"
-          >
-            <div>
-              <p class="eyebrow">
-                Template personnalisé
-              </p>
-              <h2 class="mt-1 text-xl font-semibold tracking-[-0.01em]">
-                Les billets utilisent votre visuel
-              </h2>
-              <p class="mt-1 text-sm text-fg-muted">
-                Mis à jour {{ formatDateTime(templateInfo.updatedAt) }} · version {{ templateInfo.version }}
-              </p>
-              <div class="mt-4 flex flex-wrap gap-2">
-                <BaseButton @click="router.push(`/admin/evenements/${event.id}/template`)">
-                  <Pencil :size="16" />Modifier le template
-                </BaseButton>
-                <BaseButton
-                  variant="ghost"
-                  class="!text-danger-ink hover:!bg-danger-soft"
-                  @click="deleteTemplateOpen = true"
-                >
-                  <Trash2 :size="16" />Supprimer
-                </BaseButton>
-              </div>
-            </div>
-            <div class="grid items-center gap-6 rounded-xl border border-line bg-surface p-5 sm:grid-cols-[minmax(0,1fr)_230px]">
-              <div>
-                <h3 class="section-title">
-                  Couleur de l'application
-                </h3>
-                <p class="mt-1 text-sm leading-relaxed text-fg-muted">
-                  Les gestionnaires et les agents de cet événement voient l'application à cette couleur, en clair ou en sombre selon leur choix. Vous restez sur l'interface neutre.
-                </p>
-                <p class="mt-4 inline-flex items-center gap-2.5 rounded-full border border-line py-1 pl-1 pr-3 text-sm">
-                  <span
-                    class="h-6 w-6 rounded-full ring-1 ring-black/10"
-                    :style="{ background: interfaceColor ?? '#1A1917' }"
-                  />
-                  <span class="font-mono">{{ interfaceColor ?? "Neutre" }}</span>
-                  <span class="text-fg-muted">· {{ templateInfo.layout.theme?.primary ? "choisie" : "automatique" }}</span>
-                </p>
-              </div>
-              <ThemePreview
-                :color="interfaceColor"
-                :event-name="event.name"
-              />
-            </div>
-          </div>
-
-          <div
-            v-else
-            class="space-y-6"
-          >
-            <div class="rounded-xl border border-warn/30 bg-warn-soft p-5">
-              <p class="eyebrow !text-warn-ink">
-                Modèle par défaut
-              </p>
-              <h2 class="mt-1 text-xl font-semibold tracking-[-0.01em] text-fg">
-                Donnez aux billets l'identité de l'événement
-              </h2>
-              <p class="mt-1.5 text-sm leading-relaxed text-fg-muted">
-                Le billet par défaut fonctionne, mais votre propre visuel rassure les invités et donne ses couleurs à l'application des gestionnaires et des agents.
-              </p>
-              <BaseButton
-                class="mt-4"
-                @click="router.push(`/admin/evenements/${event.id}/template`)"
-              >
-                <ImageUp :size="17" />Créer le template
-              </BaseButton>
-            </div>
-            <ol class="space-y-3 rounded-xl border border-line bg-surface p-5 text-sm">
-              <li
-                v-for="(step, index) in ['Importez une image de fond décorée, sans texte.', 'Choisissez un élément (nom, QR code, date…) et dessinez sa zone sur l\'image.', 'Réglez la taille et la couleur du texte, puis enregistrez.']"
-                :key="step"
-                class="flex gap-3"
-              >
-                <span class="grid h-6 w-6 shrink-0 place-items-center rounded-full bg-surface-2 text-xs font-semibold tabular">{{ index + 1 }}</span>
-                <span class="pt-0.5 text-fg-muted">{{ step }}</span>
-              </li>
-            </ol>
-          </div>
-        </div>
+        <CategoriesPanel
+          :event="event"
+          :categories="categories"
+          @changed="reloadCategories"
+        />
       </section>
 
       <!-- Équipe -->
@@ -941,15 +886,6 @@ onMounted(load);
       :loading="saving"
       @update:model-value="removeUser = null"
       @confirm="removeSelected"
-    />
-    <ConfirmDialog
-      v-model="deleteTemplateOpen"
-      title="Supprimer le template ?"
-      message="L'événement utilisera de nouveau le billet par défaut, et l'application reprendra des couleurs neutres."
-      confirm-label="Supprimer"
-      danger
-      :loading="saving"
-      @confirm="deleteCurrentTemplate"
     />
     <BaseModal
       v-model="editOpen"

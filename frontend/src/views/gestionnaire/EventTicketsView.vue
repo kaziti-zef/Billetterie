@@ -4,7 +4,8 @@ import { useRoute, useRouter } from "vue-router";
 import { CalendarDays, Lock, MapPin, Plus, Search, Ticket as TicketIcon } from "lucide-vue-next";
 import { getEvent } from "../../api/events";
 import { listTickets } from "../../api/tickets";
-import type { Event, Ticket } from "../../api/types";
+import type { Event, Ticket, TicketCategory } from "../../api/types";
+import { listCategories } from "../../api/categories";
 import { eventStatusLabel, formatDateTime } from "../../lib/format";
 import { useToast } from "../../composables/useToast";
 import TicketListItem from "../../components/tickets/TicketListItem.vue";
@@ -21,6 +22,8 @@ const loadMoreTarget = ref<HTMLElement | null>(null);
 const tickets = ref<Ticket[]>([]);
 const search = ref("");
 const activeFilter = ref<Filter>("all");
+const categories = ref<TicketCategory[]>([]);
+const activeCategory = ref("");
 const loading = ref(true);
 const loadingMore = ref(false);
 const error = ref(false);
@@ -64,6 +67,7 @@ async function load(reset = true): Promise<void> {
       pageSize: 20,
       search: search.value.trim() || undefined,
       ...filterParams(),
+      categoryId: activeCategory.value || undefined,
     });
     tickets.value = reset ? result.data : [...tickets.value, ...result.data];
     total.value = result.pagination.total;
@@ -86,7 +90,7 @@ function newTicket(): void {
   void router.push(`/evenements/${eventId.value}/billets/nouveau`);
 }
 
-watch([activeFilter], () => void load());
+watch([activeFilter, activeCategory], () => void load());
 watch(search, () => {
   window.clearTimeout(searchTimer);
   searchTimer = window.setTimeout(() => void load(), 300);
@@ -98,7 +102,9 @@ onMounted(async () => {
   });
   if (loadMoreTarget.value) observer.observe(loadMoreTarget.value);
   try {
-    event.value = await getEvent(eventId.value);
+    const [eventData, categoryData] = await Promise.all([getEvent(eventId.value), listCategories(eventId.value)]);
+    event.value = eventData;
+    categories.value = categoryData;
     await load();
   } catch {
     error.value = true;
@@ -196,6 +202,21 @@ onUnmounted(() => {
           @click="activeFilter = filter.key"
         >
           {{ filter.label }}
+        </button>
+      </div>
+      <div
+        v-if="categories.length > 1"
+        class="-mx-1 flex gap-2 overflow-x-auto px-1 [scrollbar-width:none]"
+        aria-label="Filtrer par classe"
+      >
+        <button
+          v-for="option in [{ id: '', name: 'Toutes les classes' }, ...categories]"
+          :key="option.id"
+          class="chip !min-h-9"
+          :class="{ 'chip-active': activeCategory === option.id }"
+          @click="activeCategory = option.id"
+        >
+          {{ option.name }}
         </button>
       </div>
     </div>

@@ -15,6 +15,8 @@ const props = defineProps<{
   event: Event;
   template: RenderableTemplate;
   deciding?: boolean;
+  /** Prix de la classe du billet (affiché sur le billet rendu). */
+  price?: number | null;
 }>();
 const emit = defineEmits<{
   decide: [decision: ScanDecision, note?: string];
@@ -50,6 +52,10 @@ const ticketData = computed<TicketRenderData | null>(() => {
     eventName: props.event.name,
     eventStartsAt: props.event.startsAt,
     eventLocation: props.event.location,
+    secondFirstName: ticket.secondFirstName,
+    secondLastName: ticket.secondLastName,
+    categoryName: ticket.category.name,
+    price: props.price ?? null,
     cancelled: ticket.status === "ANNULE",
   };
 });
@@ -116,8 +122,23 @@ function decideRefuse(): void {
           <p class="mt-1 text-xl">
             {{ result.ticket?.firstName }}
           </p>
-          <p class="mt-2 font-mono text-sm text-fg-muted">
-            {{ result.ticket?.reference }}
+          <template v-if="result.ticket?.secondLastName">
+            <p class="mt-3 text-sm font-semibold uppercase tracking-wider text-fg-muted">
+              et
+            </p>
+            <p class="break-words text-[2rem] font-extrabold uppercase leading-[1.05] tracking-tight">
+              {{ result.ticket.secondLastName }}
+            </p>
+            <p class="mt-1 text-xl">
+              {{ result.ticket.secondFirstName }}
+            </p>
+          </template>
+          <p class="mt-2 flex flex-wrap items-center gap-2">
+            <span
+              v-if="result.ticket"
+              class="rounded-md bg-primary px-2 py-0.5 text-sm font-semibold text-primary-fg"
+            >{{ result.ticket.category.name }}<template v-if="result.ticket.category.seats === 2"> · 2 personnes</template></span>
+            <span class="font-mono text-sm text-fg-muted">{{ result.ticket?.reference }}</span>
           </p>
         </div>
         <TicketPreview
@@ -160,7 +181,7 @@ function decideRefuse(): void {
         <IdCard
           :size="19"
           class="shrink-0"
-        />Vérifiez la pièce d'identité : nom et visage.
+        />{{ result.ticket.category.seats === 2 ? "Vérifiez les deux pièces d'identité : noms et visages." : "Vérifiez la pièce d'identité : nom et visage." }}
       </p>
 
       <div
