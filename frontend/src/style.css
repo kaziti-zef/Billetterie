@@ -1,0 +1,190 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/*
+ * Design tokens (canaux RGB, utilisés par tailwind.config.ts).
+ * Thème de base : neutres chauds + encre. C'est le thème de l'administration.
+ * Les variables --primary* sont surchargées par le thème d'événement (lib/theme.ts)
+ * pour les gestionnaires et les agents.
+ */
+:root {
+  --canvas: 247 246 243;
+  --surface: 255 255 255;
+  --surface-2: 241 239 235;
+  --line: 230 227 221;
+  --line-strong: 211 207 199;
+  --fg: 26 25 23;
+  --fg-muted: 107 103 95;
+  --fg-subtle: 154 149 139;
+
+  --primary: 26 25 23;
+  --primary-hover: 51 49 45;
+  --primary-fg: 255 255 255;
+  --primary-soft: 237 235 230;
+  --primary-ink: 26 25 23;
+
+  --ok: 22 163 74;
+  --ok-soft: 232 245 236;
+  --ok-ink: 22 101 52;
+  --warn: 234 88 12;
+  --warn-soft: 253 238 227;
+  --warn-ink: 154 52 18;
+  --danger: 220 38 38;
+  --danger-soft: 252 233 233;
+  --danger-ink: 153 27 27;
+
+  color-scheme: light;
+  font-family: Inter, system-ui, sans-serif;
+  font-feature-settings: "cv11", "ss01";
+  color: rgb(var(--fg));
+  background: rgb(var(--canvas));
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+}
+
+/*
+ * Mode sombre du système… sauf si l'événement impose le mode clair (html.theme-light).
+ * Pour les gestionnaires et agents, le mode suit le visuel du billet (lib : theme/eventTheme.ts) :
+ * html.theme-light ou html.theme-dark. Sans classe, on suit le système.
+ */
+@media (prefers-color-scheme: dark) {
+  :root:not(.theme-light) {
+    --canvas: 18 17 16;
+    --surface: 27 26 24;
+    --surface-2: 37 35 33;
+    --line: 47 45 42;
+    --line-strong: 70 67 62;
+    --fg: 243 241 236;
+    --fg-muted: 169 164 153;
+    --fg-subtle: 122 118 109;
+
+    --primary: 243 241 236;
+    --primary-hover: 218 214 206;
+    --primary-fg: 26 25 23;
+    --primary-soft: 42 40 37;
+    --primary-ink: 243 241 236;
+
+    --ok-soft: 18 48 29;
+    --ok-ink: 134 239 172;
+    --warn-soft: 58 31 15;
+    --warn-ink: 253 186 116;
+    --danger-soft: 59 20 20;
+    --danger-ink: 252 165 165;
+
+    color-scheme: dark;
+  }
+}
+
+/* Mode sombre imposé (html.theme-dark) et écran de scan, toujours sombre (body.theme-dark). */
+.theme-dark {
+  --canvas: 14 13 12;
+  --surface: 26 25 23;
+  --surface-2: 38 36 33;
+  --line: 48 46 42;
+  --line-strong: 72 69 64;
+  --fg: 245 243 239;
+  --fg-muted: 171 166 156;
+  --fg-subtle: 124 120 112;
+
+  --primary: 243 241 236;
+  --primary-hover: 218 214 206;
+  --primary-fg: 26 25 23;
+  --primary-soft: 42 40 37;
+  --primary-ink: 243 241 236;
+
+  --ok-soft: 18 48 29;
+  --ok-ink: 134 239 172;
+  --warn-soft: 58 31 15;
+  --warn-ink: 253 186 116;
+  --danger-soft: 59 20 20;
+  --danger-ink: 252 165 165;
+
+  color-scheme: dark;
+  color: rgb(var(--fg));
+}
+
+/* Mode clair imposé par l'événement, même si le système est en sombre. */
+.theme-light {
+  color-scheme: light;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#app {
+  min-width: 320px;
+  min-height: 100%;
+  margin: 0;
+}
+
+body {
+  min-height: 100vh;
+  background: rgb(var(--canvas));
+  transition: background-color 0.3s ease;
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+}
+
+button,
+a,
+input,
+select,
+textarea {
+  -webkit-tap-highlight-color: transparent;
+}
+
+:focus-visible {
+  outline: 2px solid rgb(var(--primary));
+  outline-offset: 2px;
+}
+
+::selection {
+  background: rgb(var(--primary) / 0.18);
+}
+
+@layer components {
+  /* Champ de saisie commun (input, select, textarea). */
+  .field {
+    @apply min-h-touch w-full rounded-lg border border-line-strong bg-surface px-3.5 text-base text-fg
+      transition-colors placeholder:text-fg-subtle
+      hover:border-fg-subtle
+      focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20
+      disabled:cursor-not-allowed disabled:bg-surface-2 disabled:text-fg-muted;
+  }
+  .field-label {
+    @apply text-sm font-medium text-fg;
+  }
+  /* Petit titre de section, en capitales espacées. */
+  .eyebrow {
+    @apply text-2xs font-semibold uppercase tracking-[0.08em] text-fg-muted;
+  }
+  .page-title {
+    @apply text-[1.625rem] font-semibold leading-tight tracking-[-0.02em] text-fg;
+  }
+  .section-title {
+    @apply text-base font-semibold tracking-[-0.01em] text-fg;
+  }
+  .back-link {
+    @apply -ml-2 inline-flex min-h-touch items-center gap-1 rounded-lg px-2 text-sm font-medium text-fg-muted transition-colors hover:text-fg;
+  }
+  /* Puces de filtre / onglets. */
+  .chip {
+    @apply inline-flex min-h-10 shrink-0 items-center gap-1.5 rounded-full border border-line bg-surface px-3.5 text-sm font-medium text-fg-muted transition-colors hover:border-line-strong hover:text-fg;
+  }
+  .chip-active {
+    @apply border-primary bg-primary text-primary-fg hover:border-primary hover:text-primary-fg;
+  }
+  .tabular {
+    font-variant-numeric: tabular-nums;
+  }
+}

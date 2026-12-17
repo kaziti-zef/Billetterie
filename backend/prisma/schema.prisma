@@ -1,0 +1,174 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_DATABASE_URL")
+}
+
+enum Role {
+  SUPER_ADMIN
+  GESTIONNAIRE
+  AGENT
+}
+
+enum EventStatus {
+  BROUILLON
+  OUVERT
+  CLOTURE
+}
+
+enum TicketStatus {
+  VALIDE
+  ANNULE
+}
+
+enum ScanResult {
+  INCONNU
+  ANNULE
+  EVENEMENT_FERME
+  AUTRE_EVENEMENT
+  PREMIERE_ENTREE
+  REENTREE
+  DOUBLON_SUSPECT
+}
+
+enum ScanDecision {
+  ACCEPTE
+  REFUSE
+}
+
+model User {
+  id                 String    @id @default(uuid()) @db.Uuid
+  email              String    @unique
+  passwordHash       String
+  firstName          String
+  lastName           String
+  role               Role
+  isActive           Boolean   @default(true)
+  mustChangePassword Boolean   @default(true)
+  lastLoginAt        DateTime?
+  /// Les jetons émis avant cette date sont refusés (changement / réinitialisation du mot de passe).
+  /// Renseignée par l'API (jamais par un défaut SQL, qui dépendrait du fuseau du serveur PostgreSQL).
+  sessionsValidFrom  DateTime?
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
+  createdById        String?   @db.Uuid
+  createdBy          User?     @relation("UserCreatedBy", fields: [createdById], references: [id])
+  createdUsers       User[]    @relation("UserCreatedBy")
+
+  assignments      EventAssignment[] @relation("AssignmentUser")
+  assignmentsMade  EventAssignment[] @relation("AssignmentBy")
+  ticketsCreated   Ticket[]          @relation("TicketCreatedBy")
+  ticketsCancelled Ticket[]          @relation("TicketCancelledBy")
+  scans            Scan[]
+  eventsCreated    Event[]
+  templatesUpdated TicketTemplate[]
+
+  @@map("users")
+}
+
+model Event {
+  id                     String      @id @default(uuid()) @db.Uuid
+  name                   String
+  location               String?
+  startsAt               DateTime
+  endsAt                 DateTime?
+  status                 EventStatus @default(BROUILLON)
+  duplicateWindowMinutes Int         @default(3)
+  maxEntriesPerTicket    Int?
+  createdById            String      @db.Uuid
+  createdBy              User        @relation(fields: [createdById], references: [id])
+  createdAt              DateTime    @default(now())
+  updatedAt              DateTime    @updatedAt
+
+  assignments EventAssignment[]
+  template    TicketTemplate?
+  tickets     Ticket[]
+  scans       Scan[]
+
+  @@map("events")
+}
+
+model EventAssignment {
+  id           String   @id @default(uuid()) @db.Uuid
+  eventId      String   @db.Uuid
+  event        Event    @relation(fields: [eventId], references: [id])
+  userId       String   @db.Uuid
+  user         User     @relation("AssignmentUser", fields: [userId], references: [id])
+  assignedById String   @db.Uuid
+  assignedBy   User     @relation("AssignmentBy", fields: [assignedById], references: [id])
+  assignedAt   DateTime @default(now())
+
+  @@unique([eventId, userId])
+  @@index([userId])
+  @@map("event_assignments")
+}
+
+model TicketTemplate {
+  id             String   @id @default(uuid()) @db.Uuid
+  eventId        String   @unique @db.Uuid
+  event          Event    @relation(fields: [eventId], references: [id])
+  backgroundData Bytes
+  backgroundMime String
+  width          Int
+  height         Int
+  layout         Json
+  version        Int      @default(1)
+  updatedById    String   @db.Uuid
+  updatedBy      User     @relation(fields: [updatedById], references: [id])
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  @@map("ticket_templates")
+}
+
+model Ticket {
+  id            String       @id @default(uuid()) @db.Uuid
+  eventId       String       @db.Uuid
+  event         Event        @relation(fields: [eventId], references: [id])
+  reference     String       @unique
+  qrToken       String       @unique
+  firstName     String
+  lastName      String
+  phone         String
+  status        TicketStatus @default(VALIDE)
+  createdById   String       @db.Uuid
+  createdBy     User         @relation("TicketCreatedBy", fields: [createdById], references: [id])
+  createdAt     DateTime     @default(now())
+  updatedAt     DateTime     @updatedAt
+  cancelledAt   DateTime?
+  cancelledById String?      @db.Uuid
+  cancelledBy   User?        @relation("TicketCancelledBy", fields: [cancelledById], references: [id])
+  cancelReason  String?
+
+  scans Scan[]
+
+  @@index([eventId, lastName, firstName])
+  @@index([eventId, phone])
+  @@index([eventId, createdById])
+  @@map("tickets")
+}
+
+model Scan {
+  id           String        @id @default(uuid()) @db.Uuid
+  eventId      String        @db.Uuid
+  event        Event         @relation(fields: [eventId], references: [id])
+  ticketId     String?       @db.Uuid
+  ticket       Ticket?       @relation(fields: [ticketId], references: [id])
+  rawToken     String
+  result       ScanResult
+  decision     ScanDecision?
+  decisionNote String?
+  decidedAt    DateTime?
+  gate         String?
+  scannedById  String        @db.Uuid
+  scannedBy    User          @relation(fields: [scannedById], references: [id])
+  scannedAt    DateTime      @default(now())
+
+  @@index([ticketId, scannedAt])
+  @@index([eventId, scannedAt])
+  @@map("scans")
+}

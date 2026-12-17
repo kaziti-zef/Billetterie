@@ -1,0 +1,35 @@
+services:
+  - type: web
+    name: billetterie-backend
+    runtime: node
+    rootDir: backend
+    region: frankfurt
+    plan: starter
+    buildCommand: npm ci --include=dev && npx prisma generate && npm run build && npm run db:deploy
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: DATABASE_URL
+        sync: false
+      - key: DIRECT_DATABASE_URL
+        sync: false
+      - key: JWT_SECRET
+        generateValue: true
+      - key: JWT_EXPIRES_IN
+        value: 12h
+      - key: CORS_ORIGIN
+        sync: false
+      - key: DEFAULT_PHONE_COUNTRY
+        value: CM
+      - key: APP_TIMEZONE
+        value: Africa/Douala
+      - key: SUPERADMIN_EMAIL
+        sync: false
+      - key: SUPERADMIN_PASSWORD
+        sync: false
+      - key: SUPERADMIN_FIRSTNAME
+        value: Super
+      - key: SUPERADMIN_LASTNAME
+        value: Admin
